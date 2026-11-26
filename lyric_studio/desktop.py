@@ -10,8 +10,8 @@ from math import gcd
 from pathlib import Path
 from uuid import uuid4
 
-from PySide6.QtCore import QElapsedTimer, QItemSelectionModel, QProcess, QSettings, QSize, QTimer, Qt, QUrl
-from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QFont, QIcon, QImage, QKeySequence, QResizeEvent
+from PySide6.QtCore import QElapsedTimer, QItemSelection, QItemSelectionModel, QProcess, QSettings, QSize, QTimer, Qt, QUrl
+from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QFont, QIcon, QImage, QKeySequence, QResizeEvent, QTextCursor
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QProgressBar,
@@ -46,6 +47,7 @@ from .desktop_widgets import CueDelegate, CueTableModel, Preview, Timeline, time
 from .project import Cue, Project, create_project, import_subtitles, load_project, read_cues
 from .runtime import worker_command
 from .startup import startup_splash
+from .text_case import CASE_OPTIONS
 from .visuals import font_report, load_artwork, render_frame
 
 try:
@@ -67,6 +69,14 @@ def button(title: str, callback: Callable, parent=None, *, primary=False, name=N
         widget.setObjectName("primary")
     widget.clicked.connect(callback)
     return widget
+
+
+def case_menu(parent: QWidget, callback: Callable[[Callable[[str], str]], None]) -> QMenu:
+    menu = QMenu("Change case", parent)
+    for title, transform in CASE_OPTIONS:
+        action = menu.addAction(title)
+        action.triggered.connect(lambda checked, change=transform: callback(change))
+    return menu
 
 
 def label(text: str, name: str = "") -> QLabel:
@@ -182,7 +192,10 @@ class StudioWindow(QMainWindow):
         self._action(edit, "&Delete selected cues", self.delete_cues, "Ctrl+Delete", project=True)
         self._action(edit, "Re-time cue to detected speech", self.retime_cue, project=True)
         self._action(edit, "Shift selected and following cues…", self.shift_cues, project=True)
-        self._action(edit, "Capitalize cue", self.capitalize_cue, project=True)
+        self.caption_case_menu = case_menu(self, self._change_caption_case)
+        self.caption_case_menu.setTitle("Change caption case")
+        edit.addMenu(self.caption_case_menu)
+        self._project_actions.append(self.caption_case_menu.menuAction())
         self._action(edit, "&Find and replace…", self.search_replace, "Ctrl+F", project=True)
 
         transport = self.menuBar().addMenu("&Transport")
@@ -412,6 +425,11 @@ class StudioWindow(QMainWindow):
         editor_heading = QHBoxLayout()
         editor_heading.addWidget(cue_editor_label, 1)
         editor_heading.addWidget(self.cue_alignment)
+        self.caption_case_button = QPushButton("Change case")
+        self.caption_case_button.setMenu(self.caption_case_menu)
+        self.caption_case_button.setToolTip("Change the letter case of the selected captions.")
+        self.caption_case_button.setEnabled(False)
+        editor_heading.addWidget(self.caption_case_button)
         layout.addLayout(editor_heading)
         self.cue_edit = QPlainTextEdit()
         self.cue_edit.setAccessibleName("Final cue text")
@@ -973,6 +991,7 @@ class StudioWindow(QMainWindow):
     def _selection_changed(self, *_):
         self._editing = False
         rows = self._selected_rows()
+        self.caption_case_button.setEnabled(bool(rows))
         cue = self.model.cues[rows[0]] if len(rows) == 1 else None
         self.selected_id = cue.id if cue else None
         self.timeline.selected_ids = {self.model.cues[row].id for row in rows}
@@ -1220,12 +1239,28 @@ class StudioWindow(QMainWindow):
                 result.append(item)
         self._set_cues(result, cue.id)
 
-    def capitalize_cue(self):
-        cue = self._current_cue()
-        if cue and cue.text:
-            original = cue.text.lstrip()
-            start = len(cue.text) - len(original)
-            self._replace_cue(replace(cue, text=cue.text[:start] + original[:1].upper() + original[1:]))
+    def _change_caption_case(self, transform: Callable[[str], str]):
+        rows = self._selected_rows()
+        if not rows and self.model.active >= 0:
+            rows = [self.model.active]
+        if not rows:
+            self.statusBar().showMessage("Select one or more captions to change their case.", 4500)
+            return
+
+        cues = list(self.model.cues)
+        for row in rows:
+            cues[row] = replace(cues[row], text=transform(cues[row].text))
+        if cues == self.model.cues:
+            return
+
+        self._set_cues(cues, cues[rows[0]].id if len(rows) == 1 else None)
+        if len(rows) > 1:
+            selection = QItemSelection()
+            for row in rows:
+                index = self.model.index(row, 0)
+                selection.select(index, index)
+            self.table.selectionModel().select(selection, QItemSelectionModel.SelectionFlag.ClearAndSelect |
+                                               QItemSelectionModel.SelectionFlag.Rows)
 
     def accept_source(self, source: str):
         cue = self._current_cue()
@@ -1333,12 +1368,34 @@ class StudioWindow(QMainWindow):
 
         row = QHBoxLayout()
         row.addWidget(button("Open TXT…", browse))
+        change_case = QPushButton("Change case")
+        change_case.setMenu(case_menu(change_case, lambda transform: self._change_editor_case(editor, transform)))
+        change_case.setToolTip("Change the letter case of the selection or all reference lyrics.")
+        row.addWidget(change_case)
         row.addStretch(1)
         dialog.body.addLayout(row)
         dialog.finish()
         if dialog.exec():
             self.project.reference_text = editor.toPlainText()
             self._mark_dirty()
+
+    @staticmethod
+    def _change_editor_case(editor: QPlainTextEdit, transform: Callable[[str], str]):
+        cursor = editor.textCursor()
+        selected = cursor.hasSelection()
+        if not selected:
+            cursor.select(QTextCursor.SelectionType.Document)
+        start = cursor.selectionStart()
+        value = cursor.selectedText().replace("\u2029", "\n")
+        new_value = transform(value)
+        if new_value == value:
+            return
+        cursor.insertText(new_value)
+        if selected:
+            end = cursor.position()
+            cursor.setPosition(start)
+            cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+        editor.setTextCursor(cursor)
 
     def _transcription_settings(self):
         saved = self.settings.value("transcription", {})

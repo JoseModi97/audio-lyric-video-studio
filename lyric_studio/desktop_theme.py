@@ -1,6 +1,7 @@
 """Shared colors for the native controls and painted studio tracks."""
 
 from dataclasses import dataclass
+from pathlib import Path
 
 from PySide6.QtGui import QColor, QPalette
 
@@ -23,6 +24,7 @@ class StudioPalette:
 
 
 DEFAULT_THEME = "Dark"
+ASSETS = Path(__file__).resolve().with_name("assets").as_posix()
 
 PALETTES = {
     "Dark": StudioPalette(
@@ -103,10 +105,45 @@ def stylesheet(palette: StudioPalette, scale: int) -> str:
             color: {p.ink}; background: {p.field}; border: 1px solid {p.rule}; border-radius: 7px;
             padding: 5px 10px; min-height: 20px;
         }}
-        QPushButton:hover, QComboBox:hover {{ background: {p.selected}; }}
+        QPushButton:hover, QComboBox:enabled:hover {{ background: {p.selected}; }}
         QPushButton:pressed, QPushButton:checked {{ background: {p.active}; border-color: {p.accent}; }}
-        QPushButton:focus, QComboBox:focus, QLineEdit:focus, QPlainTextEdit:focus {{ border-color: {p.accent}; }}
+        QPushButton:focus, QComboBox:focus, QComboBox:on, QLineEdit:focus, QPlainTextEdit:focus,
+        QSpinBox:focus, QDoubleSpinBox:focus {{ border-color: {p.accent}; }}
         QPushButton:disabled {{ color: {p.muted}; background: {p.panel}; }}
+        QPushButton::menu-indicator {{
+            image: url("{ASSETS}/chevron-down.svg"); width: {scaled(12)}px; height: {scaled(8)}px;
+            subcontrol-origin: padding; subcontrol-position: right center;
+        }}
+        QPushButton::menu-indicator:disabled {{ image: url("{ASSETS}/chevron-down-muted.svg"); }}
+        QComboBox, QSpinBox, QDoubleSpinBox {{
+            min-height: {scaled(20)}px;
+            padding: {scaled(5)}px {scaled(32)}px {scaled(5)}px {scaled(10)}px;
+        }}
+        QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled {{ color: {p.muted}; background: {p.shell}; }}
+        QComboBox::drop-down, QSpinBox::up-button, QSpinBox::down-button,
+        QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{
+            subcontrol-origin: padding; subcontrol-position: top right;
+            background: transparent; border: none; width: {scaled(27)}px;
+        }}
+        QComboBox::down-arrow {{ image: url("{ASSETS}/chevron-down.svg"); width: {scaled(12)}px; height: {scaled(8)}px; }}
+        QComboBox::down-arrow:disabled {{ image: url("{ASSETS}/chevron-down-muted.svg"); }}
+        QSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{
+            height: {scaled(15)}px; border-radius: 5px;
+        }}
+        QSpinBox::down-button, QDoubleSpinBox::down-button {{ subcontrol-position: bottom right; }}
+        QSpinBox::up-button:hover:!off, QSpinBox::down-button:hover:!off,
+        QDoubleSpinBox::up-button:hover:!off, QDoubleSpinBox::down-button:hover:!off {{ background: {p.selected}; }}
+        QSpinBox::up-button:pressed, QSpinBox::down-button:pressed,
+        QDoubleSpinBox::up-button:pressed, QDoubleSpinBox::down-button:pressed {{ background: {p.active}; }}
+        QSpinBox::up-arrow, QSpinBox::down-arrow, QDoubleSpinBox::up-arrow, QDoubleSpinBox::down-arrow {{
+            width: {scaled(9)}px; height: {scaled(6)}px;
+        }}
+        QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{ image: url("{ASSETS}/chevron-up.svg"); }}
+        QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{ image: url("{ASSETS}/chevron-down.svg"); }}
+        QSpinBox::up-arrow:disabled, QSpinBox::up-arrow:off,
+        QDoubleSpinBox::up-arrow:disabled, QDoubleSpinBox::up-arrow:off {{ image: url("{ASSETS}/chevron-up-muted.svg"); }}
+        QSpinBox::down-arrow:disabled, QSpinBox::down-arrow:off,
+        QDoubleSpinBox::down-arrow:disabled, QDoubleSpinBox::down-arrow:off {{ image: url("{ASSETS}/chevron-down-muted.svg"); }}
         QPushButton#primary, QPushButton#homePrimary {{
             background: {p.accent}; color: {p.accent_ink}; border-color: {p.accent}; font-weight: 700;
         }}
@@ -115,7 +152,12 @@ def stylesheet(palette: StudioPalette, scale: int) -> str:
         QPushButton#toolbarLink {{ background: transparent; border-color: transparent; }}
         QPushButton#toolbarLink:hover {{ background: {p.selected}; border-color: {p.rule}; }}
         QPushButton#toolbarLink:focus {{ border-color: {p.accent}; }}
-        QComboBox QAbstractItemView {{ color: {p.ink}; background: {p.field}; selection-background-color: {p.selected}; }}
+        QComboBox QAbstractItemView {{
+            color: {p.ink}; background: {p.field}; border: 1px solid {p.rule};
+            outline: none; selection-background-color: {p.active}; selection-color: {p.ink};
+        }}
+        QComboBox QAbstractItemView::item {{ padding: 4px 9px; }}
+        QComboBox QAbstractItemView::item:hover:!selected {{ background: {p.selected}; }}
         QListWidget, QTableView, QPlainTextEdit {{
             color: {p.ink}; background: {p.track}; border: 1px solid {p.rule}; border-radius: 7px;
             selection-background-color: {p.active}; selection-color: {p.ink};

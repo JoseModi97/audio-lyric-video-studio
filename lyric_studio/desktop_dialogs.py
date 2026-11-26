@@ -65,6 +65,7 @@ def choices(items, current=None):
 
 def integer(minimum, maximum, value, suffix=""):
     widget = QSpinBox()
+    widget.lineEdit().setTextMargins(8, 0, 0, 0)
     widget.setRange(minimum, maximum)
     widget.setValue(value)
     widget.setSuffix(suffix)
@@ -73,6 +74,7 @@ def integer(minimum, maximum, value, suffix=""):
 
 def decimal(minimum, maximum, value, step, suffix=""):
     widget = QDoubleSpinBox()
+    widget.lineEdit().setTextMargins(8, 0, 0, 0)
     widget.setRange(minimum, maximum)
     widget.setValue(value)
     widget.setSingleStep(step)

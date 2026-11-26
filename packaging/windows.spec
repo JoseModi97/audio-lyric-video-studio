@@ -6,6 +6,7 @@ root = Path(SPECPATH).parent
 app_icon = root / "lyric_studio" / "assets" / "studio-icon.ico"
 datas = collect_data_files("faster_whisper", includes=["assets/*"])
 datas.append((str(app_icon), "lyric_studio/assets"))
+datas.extend((str(icon), "lyric_studio/assets") for icon in app_icon.parent.glob("chevron-*.svg"))
 binaries = collect_dynamic_libs("ctranslate2")
 
 analysis = Analysis(
