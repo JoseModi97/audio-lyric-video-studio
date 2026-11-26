@@ -1,5 +1,8 @@
-import sys
+import struct
 import subprocess
+import sys
+import tempfile
+import wave
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -280,3 +283,101 @@ def test_cancellation_stops_local_decoder(tmp_path, monkeypatch):
     with pytest.raises(TranscriptionCancelled):
         transcription._decode_audio(tmp_path / "long.wav", lambda: decoder.waiting)
     assert decoder.stopped
+
+
+@pytest.mark.parametrize("reference, official, adlib", [
+    ("", "Go now", "Yeah"),
+    ("GO NOW! [Ad-lib: YEAH!]", "GO NOW!", "YEAH!"),
+])
+def test_transcription_returns_official_and_optional_adlibs_separately(tmp_path, monkeypatch, reference, official, adlib):
+    source = tmp_path / "song.wav"
+    source.touch()
+    mixed = SimpleNamespace(
+        start=1.0, end=1.8, text="Go now", avg_logprob=-0.1,
+        words=[SimpleNamespace(start=1.0, end=1.35, word="Go", probability=0.99),
+               SimpleNamespace(start=1.4, end=1.8, word=" now", probability=0.99)],
+    )
+    main_engine = SimpleNamespace(transcribe=lambda *_args, **_options: (
+        iter([mixed]), SimpleNamespace(language="en", duration=2),
+    ))
+    secondary = [heard(1020, "Yeah")]
+    side_checks = []
+
+    def stereo_side(*_args, **options):
+        assert options["engine"] is main_engine
+        side_checks.append(True)
+        return secondary
+
+    monkeypatch.setattr(transcription, "_resolve_model", lambda *_args: tmp_path)
+    monkeypatch.setattr(transcription, "_decode_audio", lambda *_args: object())
+    monkeypatch.setattr(transcription, "_open_whisper", lambda *_args: main_engine)
+    monkeypatch.setattr(transcription, "_stereo_side_cues", stereo_side)
+    cues = transcribe(source, device="cpu", reference=reference)
+    assert not side_checks
+
+    adlibs = [heard(10, "Previous ad-lib")]
+    result = transcribe(source, device="cpu", reference=reference, adlibs_out=adlibs)
+    assert side_checks == [True]
+    assert [(cue.start_ms, cue.end_ms, cue.text) for cue in result] == [(1000, 1800, official)]
+    assert [(cue.start_ms, cue.end_ms, cue.text) for cue in adlibs] == [(1020, 1270, adlib)]
+    assert [(cue.start_ms, cue.end_ms, cue.text) for cue in cues] == [(1000, 1800, official)]
+
+
+@pytest.mark.parametrize("samples, expected_side", [((1000,), None), ((1000, 1000), None), ((6000, 2000), 2000 / 32768)])
+def test_side_decode_requires_audible_channel_difference(tmp_path, samples, expected_side):
+    pytest.importorskip("numpy")
+    try:
+        transcription.media_tool("ffmpeg")
+        transcription.media_tool("ffprobe")
+    except FileNotFoundError:
+        pytest.skip("FFmpeg and FFprobe are required for the stereo side decode")
+
+    source = tmp_path / "stereo candidate.wav"
+    with wave.open(str(source), "wb") as destination:
+        destination.setparams((len(samples), 2, 16000, 0, "NONE", "not compressed"))
+        silence = bytes(1600 * 2 * len(samples))
+        destination.writeframes(silence + struct.pack("<" + "h" * len(samples), *samples) * 4000)
+    with tempfile.TemporaryFile() as pcm:
+        transcription._decode_stereo_side(source, pcm, None)
+        count = pcm.seek(0, 2) // 4
+        window = transcription._audible_side_window(pcm, 0, count)
+    if expected_side is None:
+        assert window is None
+    else:
+        start, audio = window
+        assert start == 640
+        assert len(audio) == 4960
+        assert audio[960] == pytest.approx(expected_side)
+
+
+def test_stereo_recognition_uses_one_copy_of_words_across_windows_and_its_own_cache(tmp_path, monkeypatch):
+    pytest.importorskip("numpy")
+    monkeypatch.setattr(transcription, "_SIDE_CHUNK_SAMPLES", 32000)
+    monkeypatch.setattr(transcription, "_SIDE_CONTEXT_SAMPLES", 3200)
+    calls = []
+
+    def decode(_media, pcm, _cancelled):
+        calls.append("decode")
+        pcm.write(struct.pack("<f", 0.02) * 64000)
+
+    def recognize(audio, **options):
+        assert options["condition_on_previous_text"] is False
+        calls.append(len(audio))
+        base = 0 if len(calls) == 2 else 1.8
+        words = [SimpleNamespace(start=start - base, end=end - base, word=word, probability=0.95)
+                 for start, end, word in [(1.88, 1.97, "Yeah"), (1.98, 2.18, " oh")]]
+        return iter([SimpleNamespace(start=words[0].start, end=words[-1].end, text="Yeah oh", words=words)]), None
+
+    monkeypatch.setattr(transcription, "_decode_stereo_side", decode)
+    engine = SimpleNamespace(transcribe=recognize)
+    primary_cache = tmp_path / "whisper-test.json"
+    source = tmp_path / "sample.wav"
+    source.touch()
+    for _ in range(2):
+        cues = transcription._stereo_side_cues(source, tmp_path, primary_cache, language="en", engine=engine,
+                                                engine_device="cpu", source_status=source.stat(), progress=None,
+                                                cancelled=None)
+        assert [(cue.start_ms, cue.end_ms, cue.text) for cue in cues] == [(1880, 1970, "Yeah"), (1980, 2180, "oh")]
+    assert calls == ["decode", 35200, 35200]
+    assert list(tmp_path.glob("adlib-side-*.json"))
+    assert not primary_cache.exists()

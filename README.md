@@ -10,6 +10,12 @@ Build timed subtitles and lyric videos on Windows. The core workflow uses local 
 4. Play and scrub the waveform. Press **Space** to play or pause. Scroll over the audio or lyrics lane to zoom around the pointer, or drag the **Zoom** slider. In the lyrics lane, drag either edge of a caption to adjust its timing and right-click a caption to delete it. Use **Undo** or **Redo** above the timeline to step through changes. Use the **Transport** and **Edit** menus for keyboard shortcuts, split, merge, nudge, loop, and tap timing.
 5. Choose a style and export subtitles, a black-background or styled video, or a package with After Effects assets. For a portable SRT round-trip, select **Include project metadata** and keep the companion `.srt.lyric.json` file alongside the SRT.
 
+### Overlapping vocals
+
+Transcription looks for ad-libs and displays detected words in a separate lower position in the preview and styled video. Each ad-lib follows its own timing while the official lyrics keep their original position. When you have reference lyrics, put `[Ad-lib] Hey!` on its own line to give Studio the intended wording for a backing vocal. Unmarked lines guide the official lyrics.
+
+Clear vocals on different sides of a stereo mix are easier to distinguish. Ad-libs that share the same position in the mix or sit low under the lead can be missed.
+
 The editor works with local files. Keep local copies of your audio, lyrics, and artwork and use media you have rights to process. After Effects is needed to open a package in After Effects. Creating the package works directly in Studio.
 
 Close a project before deleting it. On Home, choose **Delete…** beside it in **Recent projects**. The confirmation lists the project file and the project folders that will be permanently deleted.

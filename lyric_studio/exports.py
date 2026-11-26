@@ -6,6 +6,7 @@ from bisect import bisect_right
 from collections.abc import Callable
 from dataclasses import replace
 from fractions import Fraction
+from itertools import chain
 from math import ceil
 import os
 from pathlib import Path
@@ -76,7 +77,7 @@ def _frame_schedule(project: Project, count: int, rate: Fraction) -> list[int]:
         return min(count, max(0, ceil(timestamp * rate / 1000)))
 
     fade = int(max(0, min(float(project.style.get('fade_ms', 0)), 5000)))
-    for cue in project.cues:
+    for cue in chain(project.cues, project.adlibs):
         start, end = index(cue.start_ms), index(cue.end_ms)
         start_frames.update((start, end))
         if fade:
@@ -95,8 +96,9 @@ def _render_scenes(project: Project, staging: Path, count: int, width: int, heig
     schedule = _frame_schedule(project, count, rate)
     scenes = []
     for ordinal, start in enumerate(schedule[:-1]):
-        image = render_frame(project.cues, int(start * 1000 / rate), width, height, project.style,
-                             transparent=transparent, artwork=artwork, overlay_only=overlay_only)
+        image = render_frame(project.cues, int(1000 * start / rate), width, height, project.style,
+                             transparent=transparent, artwork=artwork, overlay_only=overlay_only,
+                             adlibs=project.adlibs)
         path = staging / f'scene-{ordinal:06d}.png'
         if not image.save(str(path), 'PNG', 35):
             raise OSError('Could not write preview frames. Check the available disk space.')

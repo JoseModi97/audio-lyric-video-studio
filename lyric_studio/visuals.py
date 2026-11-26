@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections import Counter
+from collections.abc import Sequence
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
@@ -148,7 +149,8 @@ def _draw_caption(painter: QPainter, cue: Cue, box: QRectF, size: int, color: QC
 
 
 def render_frame(cues: list[Cue], time_ms: int, width: int, height: int, style: dict, *,
-                 transparent: bool = False, artwork: QImage | None = None, overlay_only: bool = False) -> QImage:
+                 transparent: bool = False, artwork: QImage | None = None, overlay_only: bool = False,
+                 adlibs: Sequence[Cue] = ()) -> QImage:
     style = DEFAULT_STYLE | style
     preset = style['preset']
     image = QImage(width, height, QImage.Format.Format_ARGB32_Premultiplied)
@@ -184,22 +186,31 @@ def render_frame(cues: list[Cue], time_ms: int, width: int, height: int, style: 
         painter.restore()
     index = bisect_right(cues, time_ms, key=lambda cue: cue.start_ms) - 1
     active_index = next((i for i in range(index, -1, -1) if time_ms < cues[i].end_ms), None)
-    if active_index is None:
+    overlapping = [cue for cue in adlibs if cue.start_ms <= time_ms < cue.end_ms]
+    if active_index is None and not overlapping:
         painter.end()
         return image
-    cue = cues[active_index]
     size = round(_float(style, 'font_size', 10, 360) * height / 1080)
     if preset == 'full-screen':
         size = round(size * 1.45)
     centered = QRectF(box.x(), box.y() + box.height() * 0.24, box.width(), box.height() * 0.52)
+    lower = QRectF(box.x(), box.y() + box.height() * 0.78, box.width(), box.height() * 0.22)
+    foreground = _color(style['active_color'], '#FFFFFF')
     context = _color(style['context_color'], '#9AA6BC')
     show_context = style.get('caption_mode') != 'word'
-    if show_context and preset in ('context', 'playlist') and active_index > 0:
-        upper = QRectF(box.x(), box.y(), box.width(), box.height() * 0.22)
-        _draw_caption(painter, cues[active_index - 1], upper, max(10, int(size * 0.63)), context, style, time_ms, False)
-    if show_context and preset in ('context', 'playlist', 'active-next') and active_index + 1 < len(cues):
-        lower = QRectF(box.x(), box.y() + box.height() * 0.78, box.width(), box.height() * 0.22)
-        _draw_caption(painter, cues[active_index + 1], lower, max(10, int(size * 0.63)), context, style, time_ms, False)
-    _draw_caption(painter, cue, centered, max(8, size), _color(style['active_color'], '#FFFFFF'), style, time_ms, True)
+    if active_index is not None:
+        if show_context and preset in ('context', 'playlist') and active_index > 0:
+            upper = QRectF(box.x(), box.y(), box.width(), box.height() * 0.22)
+            _draw_caption(painter, cues[active_index - 1], upper, max(10, int(size * 0.63)), context, style, time_ms, False)
+        if show_context and not overlapping and preset in ('context', 'playlist', 'active-next') and active_index + 1 < len(cues):
+            _draw_caption(painter, cues[active_index + 1], lower, max(10, int(size * 0.63)), context, style, time_ms, False)
+        _draw_caption(painter, cues[active_index], centered, max(8, size), foreground, style, time_ms, True)
+    if overlapping:
+        row_height = lower.height() / len(overlapping)
+        fade = _float(style, 'fade_ms', 0, 5000)
+        for row, cue in enumerate(overlapping):
+            cue_box = QRectF(lower.x(), lower.y() + row * row_height, lower.width(), row_height)
+            cue_style = style | {'fade_ms': min(fade, (cue.end_ms - cue.start_ms) / 4)}
+            _draw_caption(painter, cue, cue_box, max(8, int(size * 0.68)), foreground, cue_style, time_ms, True)
     painter.end()
     return image

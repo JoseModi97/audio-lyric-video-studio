@@ -4,7 +4,7 @@ import json
 import re
 import sys
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from html import escape
 from math import gcd
 from pathlib import Path
@@ -68,6 +68,18 @@ APP_NAME = "Audio & Lyric Video Studio"
 MEDIA_FILTER = "Audio and video (*.mp3 *.wav *.m4a *.flac *.aac *.ogg *.opus *.wma *.mp4 *.mov *.mkv *.webm *.avi);;All files (*)"
 PROJECT_FILTER = "Studio project (*.json *.alsproject);;All files (*)"
 STUDIO_ICON = Path(__file__).with_name("assets") / "studio-icon.ico"
+
+
+@dataclass(frozen=True)
+class TranscriptionJob:
+    args: list[str]
+    output: Path
+    reference: Path | None
+    marker: Path
+    adlibs_output: Path
+    original_cues: list[Cue]
+    original_adlibs: list[Cue]
+
 
 def button(title: str, callback: Callable, parent=None, *, primary=False, name=None) -> QPushButton:
     widget = QPushButton(title, parent)
@@ -133,7 +145,7 @@ class StudioWindow(QMainWindow):
         self._jobs: dict[str, QProcess] = {}
         self._running_task: str | None = None
         self._cancel_marker: Path | None = None
-        self._transcription_args: tuple[list[str], Path, Path, Path] | None = None
+        self._transcription_job: TranscriptionJob | None = None
         self._switching_project = False
         self._project_actions: list[QAction] = []
         self._last_directory = self.settings.value("lastDirectory", str(Path.home()))
@@ -1084,11 +1096,14 @@ class StudioWindow(QMainWindow):
             visible = self.model.cues[active] if active >= 0 else None
             preview_cues = self.model.cues
         preset = style.get("preset", "centered")
-        animation = bool(style.get("fade_ms")) and visible and (
-            self.position - visible.start_ms < style["fade_ms"] or visible.end_ms - self.position < style["fade_ms"]
+        active_adlibs = [cue for cue in self.project.adlibs if cue.start_ms <= self.position < cue.end_ms]
+        fade_ms = style.get("fade_ms", 0)
+        animation = fade_ms and any(
+            self.position - cue.start_ms < fade_ms or cue.end_ms - self.position < fade_ms
+            for cue in (visible, *active_adlibs) if cue is not None
         )
         timestamp = self.position if animation else None
-        signature = (word_mode, active, timestamp, preset, width, height)
+        signature = (word_mode, active, tuple(cue.id for cue in active_adlibs), timestamp, preset, width, height)
         if force or signature != self._current_frame:
             self._current_frame = signature
             text = visible.text.replace("\n", " ") if visible else ""
@@ -1099,7 +1114,7 @@ class StudioWindow(QMainWindow):
             self.preview.transparent = preset == "transparent"
             self.preview.set_frame(render_frame(
                 preview_cues, self.position, width, height, style,
-                transparent=preset == "transparent", artwork=self._artwork,
+                transparent=preset == "transparent", artwork=self._artwork, adlibs=self.project.adlibs,
             ))
 
     def _preset_changed(self, _index):
@@ -1284,15 +1299,17 @@ class StudioWindow(QMainWindow):
         self._sync_word_markers()
         self._render_preview(force=True)
 
-    def _set_cues(self, cues: list[Cue], selected_id: str | None = None):
+    def _set_cues(self, cues: list[Cue], selected_id: str | None = None, *, adlibs: list[Cue] | None = None) -> bool:
         if self.project:
             try:
-                self.project.replace_cues(cues)
+                self.project.replace_cues(cues, adlibs=adlibs)
             except ValueError as error:
                 self._error("Could not update subtitle", error)
-                return
+                return False
             self._sync_cues(selected_id)
             self._mark_dirty()
+            return True
+        return False
 
     def _replace_cue(self, cue: Cue):
         self._set_cues([cue if item.id == cue.id else item for item in self.model.cues], cue.id)
@@ -1568,9 +1585,11 @@ class StudioWindow(QMainWindow):
         self._sync_cues()
         self._mark_dirty()
 
-    def _replace_cues_confirmed(self, title):
+    def _replace_cues_confirmed(self, title, *, adlibs=False):
+        message = ("Replace the current captions and ad-libs? The previous cues stay available in Undo."
+                   if adlibs else "Replace the current subtitle cues? The previous cues stay available in Undo.")
         response = QMessageBox.question(
-            self, title, "Replace the current subtitle cues? The previous cues stay available in Undo.",
+            self, title, message,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
         )
         return response == QMessageBox.StandardButton.Yes
@@ -1580,7 +1599,7 @@ class StudioWindow(QMainWindow):
             return
         dialog = FormDialog("Reference lyrics", self, "Apply")
         dialog.resize(670, 495)
-        hint = label("Paste or import the final lyrics. Studio uses Whisper’s audio timings to place the lines.", "muted")
+        hint = label("Studio uses these lyrics to guide the wording. Mark overlapping vocals on their own line, such as [Ad-lib] Hey!", "muted")
         hint.setWordWrap(True)
         dialog.body.addWidget(hint)
         editor = QPlainTextEdit(self.project.reference_text)
@@ -1646,25 +1665,27 @@ class StudioWindow(QMainWindow):
         dialog = TranscriptionDialog(settings, runtime_capabilities(folder), bool(project.reference_text.strip()), self)
         if not dialog.exec():
             return
-        if project.cues and not self._replace_cues_confirmed("Transcribe audio"):
+        using_reference = dialog.reference.isChecked()
+        if (project.cues or project.adlibs) and not self._replace_cues_confirmed("Transcribe audio", adlibs=True):
             return
         config = dialog.settings()
         self.settings.setValue("transcription", config)
         job_id = uuid4().hex
         output = project.cache_dir / f"transcript-{job_id}.json"
         cancel = project.cache_dir / f"cancel-{job_id}"
-        reference = project.cache_dir / f"reference-{job_id}.txt"
+        reference = project.cache_dir / f"reference-{job_id}.txt" if using_reference else None
+        adlibs_output = output.with_suffix(".adlibs.json")
         args = [
             "transcribe", "--media", str(project.media_path), "--output", str(output),
             "--model", config["model"], "--device", config["device"], "--profile", config["profile"],
-            "--cache", str(project.cache_dir), "--cancel-file", str(cancel),
+            "--cache", str(project.cache_dir), "--cancel-file", str(cancel), "--adlibs-output", str(adlibs_output),
         ]
         if project.media_hash:
             args.extend(("--expected-hash", project.media_hash))
         for key in ("language", "model_dir"):
             if config[key]:
                 args.extend(("--" + key.replace("_", "-"), config[key]))
-        if dialog.reference.isChecked():
+        if reference is not None:
             try:
                 reference.write_text(project.reference_text, encoding="utf-8")
             except OSError as error:
@@ -1672,7 +1693,9 @@ class StudioWindow(QMainWindow):
                 return
             args.extend(("--reference", str(reference)))
         self._discard_transcription_job()
-        self._transcription_args = args, output, reference, cancel
+        self._transcription_job = TranscriptionJob(
+            args, output, reference, cancel, adlibs_output, list(project.cues), list(project.adlibs),
+        )
         self.resume_transcription()
 
     def _can_process_media(self):
@@ -1687,49 +1710,61 @@ class StudioWindow(QMainWindow):
         return True
 
     def _discard_transcription_job(self):
-        if self._transcription_args:
-            _, output, reference, marker = self._transcription_args
-            for path in (output, reference, marker):
+        job = self._transcription_job
+        if job:
+            paths = [job.output, job.adlibs_output, job.marker]
+            if job.reference is not None:
+                paths.append(job.reference)
+            for path in paths:
                 try:
                     path.unlink(missing_ok=True)
                 except OSError:
                     continue
-        self._transcription_args = None
+        self._transcription_job = None
         self.resume.hide()
 
     def resume_transcription(self):
-        if not self._transcription_args or not self._can_process_media():
+        job = self._transcription_job
+        if job is None or not self._can_process_media():
             return
-        args, output, _, marker = self._transcription_args
-        using_reference = "--reference" in args
+        project = self.project
+        using_reference = job.reference is not None
         try:
-            marker.unlink(missing_ok=True)
+            job.marker.unlink(missing_ok=True)
         except OSError as error:
             self._error("Could not resume transcription", error)
             return
-        original = list(self.project.cues)
         self.resume.hide()
 
         def done():
-            cues = read_cues(output)
-            if self.project.cues != original and not self._replace_cues_confirmed("Transcription is ready"):
-                self._discard_transcription_job()
-                return
-            if not cues:
-                message = ("Studio couldn’t place the reference lines. Review them in Reference lyrics."
-                           if using_reference else "Whisper finished. No speech was detected in the audio.")
-                self.statusBar().showMessage(message, 8500)
-            else:
-                self._set_cues(cues, cues[0].id)
+            try:
+                cues = read_cues(job.output)
+                adlibs = read_cues(job.adlibs_output)
+                if not cues and not adlibs:
+                    message = ("Studio couldn’t place the reference lines. Review them in Reference lyrics."
+                               if using_reference else "Whisper finished. No speech was detected in the audio.")
+                    self.statusBar().showMessage(message, 8500)
+                    return
+                changed = (
+                    (bool(cues) and project.cues != job.original_cues)
+                    or project.adlibs != job.original_adlibs
+                )
+                if changed and not self._replace_cues_confirmed("Transcription is ready", adlibs=True):
+                    return
+                if not self._set_cues(cues or project.cues, cues[0].id if cues else None, adlibs=adlibs):
+                    return
                 title = "Reference captions ready" if using_reference else "Transcription ready"
-                review_count = sum(cue.alignment_status == "review" for cue in cues)
-                message = f"{title} · {len(cues)} cues"
+                message = f"{title} · {len(cues)} cues" if cues else "Ad-libs ready"
+                if adlibs:
+                    message += f" · {len(adlibs)} ad-libs"
+                review_count = sum(cue.alignment_status == "review" for cue in [*cues, *adlibs])
                 if review_count:
                     message += f" · {review_count} to review"
                 self.statusBar().showMessage(message, 9000)
-            self._discard_transcription_job()
+            finally:
+                self._discard_transcription_job()
 
-        self._start_job("transcription", args, done, marker=marker)
+        self._start_job("transcription", job.args, done, marker=job.marker)
 
     def make_waveform(self):
         project = self.project

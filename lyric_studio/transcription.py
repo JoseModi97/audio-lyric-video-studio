@@ -13,12 +13,14 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from .acoustic_alignment import needs_acoustic_refinement, refine_reference_cues
-from .alignment import align_reference
+from .adlibs import detect_adlibs, split_adlib_reference
+from .alignment import _join_words, align_reference
 from .media import input_options
 from .project import Cue, WordTiming
 from .runtime import child_process_options, media_tool, resources_dir
@@ -28,6 +30,10 @@ _MODEL_NAMES = ("tiny", "base", "small", "medium", "large-v3", "large-v3-turbo")
 _PROFILE_OPTIONS = {"fast": (1, 1), "balanced": (3, 3), "accurate": (5, 5), "gpu": (5, 5), "custom": (3, 3)}
 _CACHE_VERSION = 2
 _MODEL_FILES = ("config.json", "model.bin", "tokenizer.json")
+_SAMPLE_RATE = 16000
+_SIDE_CHUNK_SAMPLES = 28 * _SAMPLE_RATE
+_SIDE_CONTEXT_SAMPLES = _SAMPLE_RATE
+_SIDE_MIN_RMS = 0.0025
 _Progress = Callable[[dict[str, Any]], None]
 
 
@@ -222,15 +228,15 @@ def _probability(probability: float) -> float:
     return max(0.0, min(1.0, float(probability)))
 
 
-def _build_cue(segment: Any, resume_at_ms: int) -> Cue | None:
-    start_ms = max(resume_at_ms, _seconds_to_ms(segment.start))
-    end_ms = _seconds_to_ms(segment.end)
+def _build_cue(segment: Any, resume_at_ms: int, *, offset_ms: int = 0) -> Cue | None:
+    start_ms = max(resume_at_ms, offset_ms + _seconds_to_ms(segment.start))
+    end_ms = offset_ms + _seconds_to_ms(segment.end)
     if end_ms <= start_ms or not (text := segment.text.strip()):
         return None
     words = []
     for item in segment.words or ():
-        word_start = max(resume_at_ms, _seconds_to_ms(item.start))
-        word_end = _seconds_to_ms(item.end)
+        word_start = max(resume_at_ms, offset_ms + _seconds_to_ms(item.start))
+        word_end = offset_ms + _seconds_to_ms(item.end)
         if word_end > word_start and item.word.strip():
             words.append(
                 WordTiming(start_ms=word_start, end_ms=word_end, text=item.word, confidence=_probability(item.probability))
@@ -274,16 +280,18 @@ def _open_whisper(model_path: Path, device: str) -> Any:
     )
 
 
-def _decode_audio(media: Path, cancelled: Callable[[], bool] | None) -> Any:
-    import numpy as np
-
+def _decode_pcm(
+    media: Path, cancelled: Callable[[], bool] | None, *, output: BinaryIO | int = subprocess.PIPE,
+    stereo_side: bool = False,
+) -> bytes | None:
     _check_cancelled(cancelled)
+    side_options = ["-af", "pan=mono|c0=0.5*c0-0.5*c1"] if stereo_side else []
     command = [
         media_tool("ffmpeg"), "-nostdin", "-hide_banner", "-v", "error", *input_options(media),
-        "-map", "0:a:0", "-ac", "1", "-ar", "16000", "-f", "f32le", "pipe:1",
+        "-map", "0:a:0", *side_options, "-ac", "1", "-ar", str(_SAMPLE_RATE), "-f", "f32le", "pipe:1",
     ]
     with tempfile.TemporaryFile() as diagnostics, subprocess.Popen(
-        command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=diagnostics, **child_process_options()
+        command, stdin=subprocess.DEVNULL, stdout=output, stderr=diagnostics, **child_process_options()
     ) as process:
         try:
             while True:
@@ -303,9 +311,150 @@ def _decode_audio(media: Path, cancelled: Callable[[], bool] | None) -> Any:
             diagnostics.seek(max(0, end - 4000))
             message = diagnostics.read().decode("utf-8", "replace").strip()
             raise ValueError(f"The audio could not be decoded. {message}")
-    if not audio:
+    return audio
+
+
+def _decode_audio(media: Path, cancelled: Callable[[], bool] | None) -> Any:
+    import numpy as np
+
+    if not (audio := _decode_pcm(media, cancelled)):
         raise ValueError("The media contains no decodable audio.")
     return np.frombuffer(audio, dtype="<f4")
+
+
+def _decode_stereo_side(media: Path, pcm: BinaryIO, cancelled: Callable[[], bool] | None) -> None:
+    """Decode the difference of an actual two-channel recording into temporary storage."""
+    _check_cancelled(cancelled)
+    command = [media_tool("ffprobe"), "-v", "error", *input_options(media), "-select_streams", "a:0",
+               "-show_entries", "stream=channels", "-of", "json"]
+    result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, timeout=10,
+                            **child_process_options())
+    _check_cancelled(cancelled)
+    if result.returncode:
+        raise ValueError("The audio channel layout could not be read.")
+    streams = json.loads(result.stdout).get("streams", [])
+    if streams and streams[0].get("channels") == 2:
+        _decode_pcm(media, cancelled, output=pcm, stereo_side=True)
+
+
+def _audible_side_window(pcm: BinaryIO, first: int, last: int) -> tuple[int, Any] | None:
+    import numpy as np
+
+    pcm.seek(first * 4)
+    side = np.frombuffer(pcm.read((last - first) * 4), dtype="<f4")
+    if not len(side):
+        return None
+    frame_size = min(len(side), _SAMPLE_RATE // 50)
+    frames = side[:len(side) // frame_size * frame_size].reshape(-1, frame_size)
+    mean_squares = np.einsum("ij,ij->i", frames, frames) / frame_size
+    audible = np.flatnonzero(mean_squares >= _SIDE_MIN_RMS ** 2)
+    if not audible.size:
+        return None
+    # The decoder may time the first word at the start of its input even when
+    # the channel difference begins in silence. Keep a short acoustic lead-in.
+    silence = max(0, int(audible[0]) - 3) * frame_size
+    return first + silence, side[silence:]
+
+
+def _side_window_cue(segment: Any, offset_ms: int, first_ms: int, last_ms: int) -> Cue | None:
+    cue = _build_cue(segment, 0, offset_ms=offset_ms)
+    if cue is None:
+        return None
+    if not cue.words:
+        return cue if first_ms <= (cue.start_ms + cue.end_ms) // 2 < last_ms else None
+
+    # The neighboring window receives its own context. Assign each word to the
+    # window containing its center so the shared audio stays context-only.
+    words = [word for word in cue.words if first_ms <= (word.start_ms + word.end_ms) // 2 < last_ms]
+    if len(words) == len(cue.words):
+        return cue
+    if not words:
+        return None
+    text = _join_words([word.text for word in words])
+    return replace(cue, start_ms=words[0].start_ms, end_ms=max(word.end_ms for word in words),
+                   text=text, words=words, detected_text=text)
+
+
+def _recognize_side_windows(
+    pcm: BinaryIO, load_engine: Callable[[], Any], language: str | None,
+    progress: _Progress | None, cancelled: Callable[[], bool] | None,
+) -> list[Cue]:
+    total_samples = pcm.seek(0, os.SEEK_END) // 4
+    samples_per_ms = _SAMPLE_RATE // 1000
+    evidence = []
+    engine = None
+    for start in range(0, total_samples, _SIDE_CHUNK_SAMPLES):
+        _check_cancelled(cancelled)
+        end = min(total_samples, start + _SIDE_CHUNK_SAMPLES)
+        context_start = max(0, start - _SIDE_CONTEXT_SAMPLES)
+        context_end = min(total_samples, end + _SIDE_CONTEXT_SAMPLES)
+        window = _audible_side_window(pcm, context_start, context_end)
+        if window is None:
+            continue
+        audio_start, audio = window
+        if engine is None:
+            engine = load_engine()
+        segments, _ = engine.transcribe(
+            audio, language=language, task="transcribe", beam_size=1, best_of=1,
+            temperature=0.0, word_timestamps=True, multilingual=language is None,
+            vad_filter=False, condition_on_previous_text=False,
+        )
+        for segment in segments:
+            _check_cancelled(cancelled)
+            cue = _side_window_cue(segment, audio_start // samples_per_ms,
+                                   start // samples_per_ms, end // samples_per_ms)
+            if cue is not None:
+                evidence.append(cue)
+        _emit(progress, "aligning", 0.96 + 0.03 * end / total_samples,
+              "Listening for overlapping vocals in the stereo mix.")
+    return evidence
+
+
+def _stereo_side_cues(
+    media: Path, model_path: Path, cache: Path | None, *, language: str | None,
+    engine: Any, engine_device: str | None, source_status: os.stat_result, progress: _Progress | None,
+    cancelled: Callable[[], bool] | None,
+) -> list[Cue]:
+    """Transcribe a channel-difference signal using the installed model and independent cache."""
+    side_cache = cache.with_name(f"adlib-side-v2-{cache.name.removeprefix('whisper-')}") if cache else None
+    if side_cache is not None:
+        cached, complete = _read_cache(side_cache)
+        if complete:
+            return cached
+
+    try:
+        _emit(progress, "aligning", 0.96, "Checking the recording for overlapping vocals.")
+        with tempfile.TemporaryFile() as pcm:
+            _decode_stereo_side(media, pcm, cancelled)
+            devices = ("cuda", "cpu") if engine_device == "cuda" else ("cpu",)
+            for current_device in devices:
+                def load_engine() -> Any:
+                    return engine if engine_device == current_device else _open_whisper(model_path, current_device)
+
+                try:
+                    evidence = _recognize_side_windows(pcm, load_engine, language, progress, cancelled)
+                    break
+                except TranscriptionCancelled:
+                    raise
+                except (OSError, RuntimeError):
+                    if current_device == "cpu":
+                        raise
+    except TranscriptionCancelled:
+        raise
+    except (ImportError, OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
+        _emit(progress, "aligning", 0.99, "Continuing the ad-lib search using the original mix.")
+        return []
+
+    _check_cancelled(cancelled)
+    if side_cache is not None:
+        updated = media.stat()
+        if (source_status.st_size, source_status.st_mtime_ns) != (updated.st_size, updated.st_mtime_ns):
+            raise RuntimeError("The source file changed while checking for ad-libs. Run the job again on the updated audio.")
+        try:
+            _write_cache(side_cache, evidence, complete=True)
+        except OSError:
+            pass
+    return evidence
 
 
 def transcribe(
@@ -321,8 +470,9 @@ def transcribe(
     profile: str = "balanced",
     beam_size: int | None = None,
     cancelled: Callable[[], bool] | None = None,
+    adlibs_out: list[Cue] | None = None,
 ) -> list[Cue]:
-    """Decode local media with installed model files and align optional reference lyrics."""
+    """Return the main lyrics and optionally collect independent ad-lib cues in adlibs_out."""
     media = Path(media).resolve(strict=True)
     if not media.is_file():
         raise ValueError("Choose a local audio or video file.")
@@ -446,9 +596,12 @@ def transcribe(
                 _emit(progress, "transcribing", 0.92, "The completed transcription could not be saved to the cache.")
 
     _check_cancelled(cancelled)
+    raw_cues = cues
+    authored_adlibs: list[str] = []
     if reference.strip():
         _emit(progress, "aligning", 0.94, "Placing the supplied lyrics using audio-derived timestamps.")
-        cues = align_reference(cues, reference)
+        official_reference, authored_adlibs = split_adlib_reference(reference)
+        cues = align_reference(raw_cues, official_reference) if official_reference.strip() else []
         if needs_acoustic_refinement(cues):
             devices = _transcription_devices(device, profile)
             if engine_device == "cpu":
@@ -478,8 +631,21 @@ def transcribe(
                 if (original.st_size, original.st_mtime_ns) != (updated.st_size, updated.st_mtime_ns):
                     raise RuntimeError("The source file changed during alignment. Run the job again on the updated audio.")
                 cues = refined
+                engine, engine_device = aligner, current_device
                 break
+    adlibs: list[Cue] = []
+    if adlibs_out is not None and (cues or authored_adlibs):
+        side_cues = _stereo_side_cues(
+            media, model_path, cache, language=language, engine=engine, engine_device=engine_device,
+            source_status=original, progress=progress, cancelled=cancelled,
+        )
+        updated = media.stat()
+        if (original.st_size, original.st_mtime_ns) != (updated.st_size, updated.st_mtime_ns):
+            raise RuntimeError("The source file changed while checking for ad-libs. Run the job again on the updated audio.")
+        adlibs = detect_adlibs(raw_cues if reference.strip() else [], cues, authored_adlibs, secondary=side_cues)
     _check_cancelled(cancelled)
+    if adlibs_out is not None:
+        adlibs_out[:] = adlibs
     if not cues and reference.strip():
         message = "No reference lines could be placed using the detected speech."
     else:

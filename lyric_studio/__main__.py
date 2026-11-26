@@ -41,17 +41,38 @@ def _transcribe(args) -> None:
     from .project import local_path, validate_cues, verify_media, write_json
     from .transcription import transcribe
 
-    verify_media(args.media, args.expected_hash)
-    duration_ms(args.media)
-    reference = local_path(args.reference).read_text(encoding='utf-8-sig') if args.reference else ''
+    media_path = verify_media(args.media, args.expected_hash).resolve()
+    reference_path = local_path(args.reference).resolve() if args.reference else None
+    caption_path = local_path(args.output).resolve()
+    adlib_path = local_path(args.adlibs_output).resolve() if args.adlibs_output else None
+    for output_path, protected in (
+        (caption_path, (media_path, reference_path)),
+        (adlib_path, (media_path, reference_path, caption_path)),
+    ):
+        if output_path is None:
+            continue
+        for other_path in protected:
+            if other_path and (output_path == other_path or (
+                output_path.exists() and other_path.exists() and output_path.samefile(other_path)
+            )):
+                raise ValueError('Choose separate files for the audio, reference lyrics and transcription results.')
+    duration_ms(media_path)
+    reference = reference_path.read_text(encoding='utf-8-sig') if reference_path else ''
 
     def report(event: dict) -> None:
         _emit({**event, 'progress': event.get('fraction', event.get('progress', 0))})
 
-    cues = transcribe(args.media, model=args.model, device=args.device, language=args.language,
+    adlibs = [] if adlib_path else None
+    cues = transcribe(media_path, model=args.model, device=args.device, language=args.language,
                       reference=reference, model_dir=args.model_dir, cache_dir=args.cache,
-                      progress=report, profile=args.profile, cancelled=lambda: _cancelled(args))
-    write_json(args.output, [cue.to_dict() for cue in validate_cues(cues)])
+                      progress=report, profile=args.profile, cancelled=lambda: _cancelled(args),
+                      adlibs_out=adlibs)
+    captions = [cue.to_dict() for cue in validate_cues(cues)]
+    if _cancelled(args):
+        raise WorkerCancelled('Processing cancelled.')
+    if adlib_path is not None:
+        write_json(adlib_path, [cue.to_dict() for cue in validate_cues(adlibs)])
+    write_json(caption_path, captions)
     _progress(1.0, 'Transcription ready')
 
 
@@ -112,6 +133,7 @@ def _worker_arguments(argv: list[str]) -> argparse.Namespace:
     transcription = commands.add_parser('transcribe')
     transcription.add_argument('--media', type=Path, required=True)
     transcription.add_argument('--output', type=Path, required=True)
+    transcription.add_argument('--adlibs-output', type=Path)
     transcription.add_argument('--reference', type=Path)
     transcription.add_argument('--cache', type=Path)
     transcription.add_argument('--model-dir', type=Path)

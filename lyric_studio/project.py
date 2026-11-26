@@ -21,6 +21,7 @@ import uuid
 PROJECT_NAME = 'project.lyric.json'
 PROJECT_VERSION = 1
 MARKER_PROJECT_VERSION = 2
+ADLIB_PROJECT_VERSION = 3
 HISTORY_LIMIT = 30
 TIMING_LINE = re.compile(r'^\s*(\S+)\s*-->\s*(\S+)(?:\s+.*)?$')
 CLOCK = re.compile(r'(?:(\d+):)?([0-5]?\d):([0-5]\d)[,.](\d{3})')
@@ -144,6 +145,27 @@ def _save_lock(root: Path):
         yield
 
 
+@dataclass(frozen=True)
+class _CaptionState:
+    cues: list[Cue]
+    adlibs: list[Cue]
+
+    def to_json(self, include_adlibs: bool) -> dict | list:
+        cues = [cue.to_dict() for cue in self.cues]
+        if include_adlibs:
+            return {'cues': cues, 'adlibs': [cue.to_dict() for cue in self.adlibs]}
+        return cues
+
+    @classmethod
+    def from_json(cls, state: dict | list) -> _CaptionState:
+        if isinstance(state, list):
+            state = {'cues': state}
+        return cls(
+            validate_cues([Cue.from_dict(cue) for cue in state['cues']]),
+            validate_cues([Cue.from_dict(cue) for cue in state.get('adlibs', [])]),
+        )
+
+
 @dataclass
 class Project:
     root: Path
@@ -156,8 +178,9 @@ class Project:
     reference_text: str = ''
     cache_references: dict = field(default_factory=dict)
     word_markers: list[Cue] | None = None
-    _undo: list[list[Cue]] = field(default_factory=list, repr=False)
-    _redo: list[list[Cue]] = field(default_factory=list, repr=False)
+    adlibs: list[Cue] = field(default_factory=list)
+    _undo: list[_CaptionState] = field(default_factory=list, repr=False)
+    _redo: list[_CaptionState] = field(default_factory=list, repr=False)
     _file: Path | None = field(default=None, repr=False)
     _file_revision: str | None = field(default=None, repr=False)
 
@@ -176,9 +199,11 @@ class Project:
     def save(self) -> None:
         if self._file_revision is not None and not self.file.is_file():
             raise OSError('This project file changed in another window. Reopen it before saving further changes.')
+        include_adlibs = bool(self.adlibs or any(entry.adlibs for entry in [*self._undo, *self._redo]))
+        version = MARKER_PROJECT_VERSION if self.word_markers is not None else PROJECT_VERSION
         state = {
-            # Older Studio builds must not silently drop edited word markers on save.
-            'version': MARKER_PROJECT_VERSION if self.word_markers is not None else PROJECT_VERSION,
+            # Older Studio builds must not silently discard edits to these tracks on save.
+            'version': ADLIB_PROJECT_VERSION if include_adlibs else version,
             'name': self.name,
             'media_path': str(self.media_path),
             'media_hash': self.media_hash,
@@ -187,9 +212,11 @@ class Project:
             'export': self.export,
             'cache_references': self.cache_references,
             'cues': [cue.to_dict() for cue in self.cues],
-            'undo': [[cue.to_dict() for cue in state] for state in self._undo],
-            'redo': [[cue.to_dict() for cue in state] for state in self._redo],
+            'undo': [entry.to_json(include_adlibs) for entry in self._undo],
+            'redo': [entry.to_json(include_adlibs) for entry in self._redo],
         }
+        if include_adlibs:
+            state['adlibs'] = [cue.to_dict() for cue in self.adlibs]
         if self.word_markers is not None:
             state['word_markers'] = [marker.to_dict() for marker in self.word_markers]
         contents = json.dumps(state, ensure_ascii=False, indent=2, allow_nan=False) + '\n'
@@ -214,14 +241,17 @@ class Project:
             self.media_path = previous
             raise
 
-    def replace_cues(self, cues: list[Cue], record: bool = True) -> None:
+    def replace_cues(self, cues: list[Cue], record: bool = True, *, adlibs: list[Cue] | None = None) -> None:
         cues = validate_cues(list(cues))
-        if cues == self.cues:
+        adlibs = self.adlibs if adlibs is None else validate_cues(list(adlibs))
+        if cues == self.cues and adlibs == self.adlibs:
             return
         if record:
-            self._undo = [*self._undo[-(HISTORY_LIMIT - 1):], self.cues]
+            self._undo.append(_CaptionState(self.cues, self.adlibs))
+            del self._undo[:-HISTORY_LIMIT]
         self._redo.clear()
         self.cues = cues
+        self.adlibs = adlibs
 
     def import_cues(self, cues: list[Cue]) -> None:
         existing = defaultdict(deque)
@@ -249,15 +279,17 @@ class Project:
     def undo(self) -> bool:
         if not self._undo:
             return False
-        self._redo.append(self.cues)
-        self.cues = self._undo.pop()
+        self._redo.append(_CaptionState(self.cues, self.adlibs))
+        previous = self._undo.pop()
+        self.cues, self.adlibs = previous.cues, previous.adlibs
         return True
 
     def redo(self) -> bool:
         if not self._redo:
             return False
-        self._undo.append(self.cues)
-        self.cues = self._redo.pop()
+        self._undo.append(_CaptionState(self.cues, self.adlibs))
+        following = self._redo.pop()
+        self.cues, self.adlibs = following.cues, following.adlibs
         return True
 
 
@@ -279,7 +311,7 @@ def load_project(file: Path) -> Project:
     file = local_path(file).resolve(strict=True)
     raw = file.read_bytes()
     data = json.loads(raw.decode('utf-8-sig'))
-    if data.get('version') not in (PROJECT_VERSION, MARKER_PROJECT_VERSION):
+    if data.get('version') not in (PROJECT_VERSION, MARKER_PROJECT_VERSION, ADLIB_PROJECT_VERSION):
         raise ValueError('This project uses an unsupported file version.')
     media_path = Path(data['media_path'])
     if not media_path.is_absolute():
@@ -294,14 +326,15 @@ def load_project(file: Path) -> Project:
         from .word_markers import normalize_word_markers
 
         markers = normalize_word_markers(Cue.from_dict(item) for item in stored_markers)
+    captions = _CaptionState.from_json({'cues': data.get('cues', []), 'adlibs': data.get('adlibs', [])})
     return Project(
         root=file.parent, name=data['name'], media_path=local_path(media_path), media_hash=data['media_hash'],
-        cues=validate_cues([Cue.from_dict(cue) for cue in data.get('cues', [])]),
+        cues=captions.cues, adlibs=captions.adlibs,
         style=style, export=data.get('export', {}), reference_text=data.get('reference_text', ''),
         cache_references=data.get('cache_references', {}),
         word_markers=markers,
-        _undo=[validate_cues([Cue.from_dict(cue) for cue in state]) for state in data.get('undo', [])[-HISTORY_LIMIT:]],
-        _redo=[validate_cues([Cue.from_dict(cue) for cue in state]) for state in data.get('redo', [])[-HISTORY_LIMIT:]],
+        _undo=[_CaptionState.from_json(state) for state in data.get('undo', [])[-HISTORY_LIMIT:]],
+        _redo=[_CaptionState.from_json(state) for state in data.get('redo', [])[-HISTORY_LIMIT:]],
         _file=file, _file_revision=hashlib.sha256(raw).hexdigest(),
     )
 
