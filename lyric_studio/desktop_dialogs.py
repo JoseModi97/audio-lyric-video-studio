@@ -30,7 +30,6 @@ PRESETS = (
     ("Context", "context"),
     ("Active lyric only", "active-only"),
     ("Active and next", "active-next"),
-    ("Karaoke", "karaoke"),
     ("Full-screen lyric", "full-screen"),
     ("Artwork and lyrics", "artwork"),
     ("Playlist", "playlist"),

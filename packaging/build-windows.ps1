@@ -3,9 +3,10 @@
 param(
     [Parameter(Mandatory)] [string] $Python,
     [Parameter(Mandatory)] [string] $WixDll,
+    [Parameter(Mandatory)] [string] $WixUiDll,
     [Parameter(Mandatory)] [string] $FfmpegDirectory,
     [Parameter(Mandatory)] [string] $ModelDirectory,
-    [ValidatePattern('^\d+\.\d+\.\d+$')] [string] $ProductVersion = '0.1.1',
+    [ValidatePattern('^\d+\.\d+\.\d+$')] [string] $ProductVersion = '0.1.3',
     [string] $OutputDirectory
 )
 
@@ -13,6 +14,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $pythonExecutable = (Get-Command -Name $Python -CommandType Application).Source
 $wixAssembly = (Resolve-Path -LiteralPath $WixDll).Path
+$wixUiAssembly = (Resolve-Path -LiteralPath $WixUiDll).Path
 $ffmpegPath = (Resolve-Path -LiteralPath $FfmpegDirectory).Path
 $modelPath = (Resolve-Path -LiteralPath $ModelDirectory).Path
 if (-not $OutputDirectory) {
@@ -65,6 +67,7 @@ $fileName = "AudioLyricVideoStudio-$ProductVersion-win-x64.msi"
 $candidate = Join-Path $build.FullName $fileName
 Invoke-BuildTool 'dotnet' @(
     '--roll-forward', 'Major', $wixAssembly, 'build',
+    '-ext', $wixUiAssembly,
     '-arch', 'x64', '-d', "ProductVersion=$ProductVersion", '-d', "BundleDir=$bundle",
     '-pdbtype', 'none', '-out', $candidate, (Join-Path $PSScriptRoot 'installer.wxs')
 )

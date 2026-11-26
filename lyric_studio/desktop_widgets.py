@@ -144,15 +144,21 @@ class CueDelegate(QStyledItemDelegate):
 
 class Timeline(QWidget):
     seek_requested = Signal(int)
+    zoom_changed = Signal(int)
     GUTTER = 94
     PAD = 10
+    MIN_ZOOM = 0
+    MAX_ZOOM = 60
+    WHEEL_UNITS_PER_STEP = 120
+    PIXEL_UNITS = 3
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.duration = 0
         self.position = 0
         self.view_start = 0
-        self.zoom = 0
+        self.zoom = self.MIN_ZOOM
+        self._wheel_units = 0
         self.peaks: list[float] = []
         self.cues: list[Cue] = []
         self.selected_ids: set[str] = set()
@@ -162,7 +168,7 @@ class Timeline(QWidget):
         self.setMinimumHeight(84)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName("Audio waveform and cue timeline")
-        self.setToolTip("Click or drag to seek. Use Left and Right for precise movement.")
+        self.setToolTip("Scroll to zoom. Click or drag to seek. Use Left and Right for precise movement.")
         self.setCursor(Qt.CursorShape.SizeHorCursor)
 
     def set_theme(self, palette: StudioPalette):
@@ -173,28 +179,42 @@ class Timeline(QWidget):
     def span(self) -> int:
         if self.duration <= 0:
             return 1
-        return min(self.duration, max(1, round(self.duration / (2 ** (self.zoom * 1.3)))))
+        return min(self.duration, max(1, round(self.duration / (2 ** (self.zoom * 0.325)))))
 
     def set_media(self, duration: int, peaks: list[float]):
         self.duration = max(0, duration)
         self.peaks = peaks
+        self._wheel_units = 0
         self._fit_position()
         self.update()
 
-    def set_zoom(self, zoom: int):
+    def set_zoom(self, zoom: int, *, anchor: float | None = None):
+        zoom = max(self.MIN_ZOOM, min(self.MAX_ZOOM, zoom))
+        if zoom == self.zoom:
+            return
+        timestamp = self.position if anchor is None else self.view_start + anchor * self.span
         self.zoom = zoom
-        self.view_start = self.position - self.span // 2
-        self._fit_position()
+        offset = self.span // 2 if anchor is None else anchor * self.span
+        self.view_start = round(timestamp - offset)
+        self._clamp_view_start()
+        if anchor is None or zoom in (self.MIN_ZOOM, self.MAX_ZOOM):
+            self._wheel_units = 0
         self.update()
+        self.zoom_changed.emit(zoom)
 
     def set_position(self, milliseconds: int):
-        self.position = max(0, milliseconds)
-        self._fit_position()
+        position = max(0, milliseconds)
+        if position != self.position:
+            self.position = position
+            self._fit_position()
         self.update()
 
     def _fit_position(self):
         if self.position < self.view_start or self.position >= self.view_start + self.span:
             self.view_start = self.position - self.span // 4
+        self._clamp_view_start()
+
+    def _clamp_view_start(self):
         self.view_start = max(0, min(self.view_start, self.duration - self.span))
 
     def _x(self, milliseconds: int) -> float:
@@ -214,6 +234,25 @@ class Timeline(QWidget):
     def mouseMoveEvent(self, event):
         if event.buttons() & Qt.MouseButton.LeftButton:
             self._seek(event.position().x())
+
+    def wheelEvent(self, event):
+        if event.phase() in (Qt.ScrollPhase.ScrollBegin, Qt.ScrollPhase.ScrollEnd):
+            self._wheel_units = 0
+        x = event.position().x()
+        track_width = self.width() - self.GUTTER - self.PAD
+        delta = event.angleDelta().y() or self.PIXEL_UNITS * event.pixelDelta().y()
+        if not self.duration or not delta or track_width <= 0 or not self.GUTTER <= x <= self.GUTTER + track_width:
+            event.ignore()
+            return
+        event.accept()
+        if (delta > 0 and self.zoom == self.MAX_ZOOM) or (delta < 0 and self.zoom == self.MIN_ZOOM):
+            self._wheel_units = 0
+            return
+        self._wheel_units += delta
+        steps = int(self._wheel_units / self.WHEEL_UNITS_PER_STEP)
+        if steps:
+            self._wheel_units -= steps * self.WHEEL_UNITS_PER_STEP
+            self.set_zoom(self.zoom + steps, anchor=(x - self.GUTTER) / track_width)
 
     def keyPressEvent(self, event):
         if event.key() in (Qt.Key.Key_Left, Qt.Key.Key_Right):

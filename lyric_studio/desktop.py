@@ -10,8 +10,8 @@ from math import gcd
 from pathlib import Path
 from uuid import uuid4
 
-from PySide6.QtCore import QItemSelectionModel, QProcess, QSettings, QSize, QTimer, Qt, QUrl
-from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QFont, QImage, QKeySequence, QPalette, QResizeEvent
+from PySide6.QtCore import QElapsedTimer, QItemSelectionModel, QProcess, QSettings, QSize, QTimer, Qt, QUrl
+from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QFont, QIcon, QImage, QKeySequence, QResizeEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -41,10 +41,11 @@ from PySide6.QtWidgets import (
 )
 
 from .desktop_dialogs import ExportDialog, FormDialog, PRESETS, StyleDialog, TranscriptionDialog, choices, integer
-from .desktop_theme import PALETTES, stylesheet
+from .desktop_theme import DEFAULT_THEME, PALETTES, qt_palette, stylesheet
 from .desktop_widgets import CueDelegate, CueTableModel, Preview, Timeline, timecode
 from .project import Cue, Project, create_project, import_subtitles, load_project, read_cues
 from .runtime import worker_command
+from .startup import startup_splash
 from .visuals import font_report, load_artwork, render_frame
 
 try:
@@ -56,7 +57,7 @@ except ImportError:
 APP_NAME = "Audio & Lyric Video Studio"
 MEDIA_FILTER = "Audio and video (*.mp3 *.wav *.m4a *.flac *.aac *.ogg *.opus *.wma *.mp4 *.mov *.mkv *.webm *.avi);;All files (*)"
 PROJECT_FILTER = "Studio project (*.json *.alsproject);;All files (*)"
-THEME_CHOICES = ("System", "Light", "Dark", "High contrast")
+STUDIO_ICON = Path(__file__).with_name("assets") / "studio-icon.ico"
 
 def button(title: str, callback: Callable, parent=None, *, primary=False, name=None) -> QPushButton:
     widget = QPushButton(title, parent)
@@ -95,8 +96,6 @@ class StudioWindow(QMainWindow):
         self.resize(1440, 944)
         self.setMinimumSize(890, 650)
         self.settings = settings or QSettings("AudioLyricStudio", "Studio")
-        self._theme = "System"
-        self._palette_name = "Light"
         self._scale = 100
         self.project: Project | None = None
         self.position = 0
@@ -141,12 +140,7 @@ class StudioWindow(QMainWindow):
         self._make_status()
         self._refresh_recent()
         self._set_opened(False)
-        self._style_hints = QApplication.styleHints()
-        self._contrast_hints = self._style_hints.accessibility() if hasattr(self._style_hints, "accessibility") else None
-        self._style_hints.colorSchemeChanged.connect(self._system_theme_changed)
-        if self._contrast_hints is not None:
-            self._contrast_hints.contrastPreferenceChanged.connect(self._system_theme_changed)
-        self.set_theme(self.settings.value("themePreference", "System", type=str))
+        self.set_theme(self.settings.value("themePreference", DEFAULT_THEME, type=str))
         self._set_scale(self.settings.value("scale", 100, type=int))
         if opened:
             QTimer.singleShot(0, lambda: self._open(opened))
@@ -213,7 +207,7 @@ class StudioWindow(QMainWindow):
         theme_menu = view.addMenu("&Theme")
         group = QActionGroup(self)
         self.theme_actions = {}
-        for name in THEME_CHOICES:
+        for name in PALETTES:
             theme = self._action(theme_menu, name, lambda checked, theme_name=name: self.set_theme(theme_name))
             theme.setCheckable(True)
             group.addAction(theme)
@@ -233,8 +227,16 @@ class StudioWindow(QMainWindow):
         brand = QHBoxLayout(header)
         brand.setContentsMargins(24, 12, 24, 12)
         brand.setSpacing(11)
-        brand.addWidget(mark())
+        icon = QIcon(str(STUDIO_ICON))
+        badge = mark() if icon.isNull() else label("")
+        if not icon.isNull():
+            badge.setPixmap(icon.pixmap(QSize(41, 41), self.devicePixelRatioF()))
+        brand.addWidget(badge)
         brand.addWidget(label(APP_NAME, "brand"), 1)
+        self.theme_picker = choices((f"{name} theme", name) for name in PALETTES)
+        self.theme_picker.setAccessibleName("Studio theme")
+        self.theme_picker.activated.connect(lambda: self.set_theme(self.theme_picker.currentData()))
+        brand.addWidget(self.theme_picker)
         brand.addWidget(button("Preferences", self.preferences, name="toolbarLink"))
         home_layout.addWidget(header)
 
@@ -441,14 +443,16 @@ class StudioWindow(QMainWindow):
         zoom_label = label("Zoom", "muted")
         heading.addWidget(zoom_label)
         self.zoom = QSlider(Qt.Orientation.Horizontal)
-        self.zoom.setRange(0, 15)
+        self.zoom.setRange(Timeline.MIN_ZOOM, Timeline.MAX_ZOOM)
         self.zoom.setFixedWidth(108)
         self.zoom.setAccessibleName("Timeline zoom")
+        self.zoom.setToolTip("Drag to zoom around the playhead.")
         zoom_label.setBuddy(self.zoom)
         heading.addWidget(self.zoom)
         self.timeline = Timeline()
         self.timeline.seek_requested.connect(self.seek)
         self.zoom.valueChanged.connect(self.timeline.set_zoom)
+        self.timeline.zoom_changed.connect(self.zoom.setValue)
         layout.addWidget(self.timeline)
         controls = QHBoxLayout()
         previous = button("Previous", lambda: self.navigate_cues(-1), name="toolbarLink")
@@ -495,28 +499,12 @@ class StudioWindow(QMainWindow):
         self.statusBar().showMessage("Ready")
 
     def set_theme(self, name: str):
-        self._theme = name if name in THEME_CHOICES else "System"
+        self._theme = name if name in PALETTES else DEFAULT_THEME
         self.settings.setValue("themePreference", self._theme)
         self.theme_actions[self._theme].setChecked(True)
-        self._apply_theme()
-
-    def _system_theme_changed(self):
-        if self._theme == "System":
-            self._apply_theme()
-
-    def _system_palette_name(self) -> str:
-        if (self._contrast_hints is not None and
-                self._contrast_hints.contrastPreference() == Qt.ContrastPreference.HighContrast):
-            return "High contrast"
-        scheme = self._style_hints.colorScheme()
-        if scheme == Qt.ColorScheme.Unknown:
-            lightness = QApplication.palette().color(QPalette.ColorRole.Window).lightness()
-            return "Dark" if lightness < 128 else "Light"
-        return "Dark" if scheme == Qt.ColorScheme.Dark else "Light"
-
-    def _apply_theme(self):
-        self._palette_name = self._system_palette_name() if self._theme == "System" else self._theme
-        palette = PALETTES[self._palette_name]
+        self.theme_picker.setCurrentIndex(self.theme_picker.findData(self._theme))
+        palette = PALETTES[self._theme]
+        QApplication.setPalette(qt_palette(palette))
         self.setStyleSheet(stylesheet(palette, self._scale))
         self.timeline.set_theme(palette)
         self.preview.set_theme(palette)
@@ -526,7 +514,7 @@ class StudioWindow(QMainWindow):
     def _set_scale(self, scale: int):
         self._scale = scale
         self.setFont(QFont("Segoe UI", round(10 * scale / 100)))
-        self.setStyleSheet(stylesheet(PALETTES[self._palette_name], scale))
+        self.setStyleSheet(stylesheet(PALETTES[self._theme], scale))
         self.table.verticalHeader().setDefaultSectionSize(round(34 * scale / 100))
         self.settings.setValue("scale", scale)
 
@@ -865,7 +853,7 @@ class StudioWindow(QMainWindow):
         animation = bool(style.get("fade_ms")) and visible and (
             self.position - visible.start_ms < style["fade_ms"] or visible.end_ms - self.position < style["fade_ms"]
         )
-        timestamp = self.position if preset == "karaoke" or animation else None
+        timestamp = self.position if animation else None
         signature = (active, timestamp, preset, width, height)
         if force or signature != self._current_frame:
             self._current_frame = signature
@@ -1561,7 +1549,7 @@ class StudioWindow(QMainWindow):
         form = dialog.form()
         scale = integer(85, 160, self.settings.value("scale", 100, type=int), "%")
         nudge = integer(1, 1000, self.settings.value("nudgeMs", 10, type=int), " ms")
-        theme = choices([(name, name) for name in THEME_CHOICES], self._theme)
+        theme = choices(((name, name) for name in PALETTES), self._theme)
         info = runtime_capabilities()
         available = ", ".join(info.get("available_models", ())) or "No models detected"
         hardware = label(
@@ -1720,7 +1708,23 @@ def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     app = QApplication([APP_NAME])
     app.setApplicationName(APP_NAME)
+    icon = QIcon(str(STUDIO_ICON))
+    app.setWindowIcon(icon)
     app.setStyle("Fusion")
-    window = StudioWindow(Path(argv[0]) if argv and not argv[0].startswith("-") else None)
-    window.show()
+
+    splash = startup_splash(APP_NAME, icon)
+    splash.show()
+    app.processEvents()
+    elapsed = QElapsedTimer()
+    elapsed.start()
+    window = StudioWindow()
+    opened = Path(argv[0]) if argv and not argv[0].startswith("-") else None
+
+    def show_window():
+        window.show()
+        splash.finish(window)
+        if opened is not None:
+            window._open(opened)
+
+    QTimer.singleShot(max(0, 600 - elapsed.elapsed()), show_window)
     return app.exec()

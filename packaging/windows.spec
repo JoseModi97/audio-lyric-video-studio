@@ -3,7 +3,9 @@ from pathlib import Path
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
 
 root = Path(SPECPATH).parent
+app_icon = root / "lyric_studio" / "assets" / "studio-icon.ico"
 datas = collect_data_files("faster_whisper", includes=["assets/*"])
+datas.append((str(app_icon), "lyric_studio/assets"))
 binaries = collect_dynamic_libs("ctranslate2")
 
 analysis = Analysis(
@@ -26,6 +28,7 @@ application = EXE(
     [],
     exclude_binaries=True,
     name="AudioLyricVideoStudio",
+    icon=str(app_icon),
     console=False,
     upx=False,
 )

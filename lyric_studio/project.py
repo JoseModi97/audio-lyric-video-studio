@@ -257,6 +257,8 @@ def load_project(file: Path) -> Project:
     if not media_path.is_absolute():
         media_path = file.parent / media_path
     style = data.get('style', {})
+    if style.get('preset') == 'karaoke':
+        style['preset'] = 'centered'
     if artwork := style.get('artwork'):
         style['artwork'] = str(local_path(file.parent / artwork))
     return Project(

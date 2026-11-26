@@ -77,9 +77,6 @@ def _frame_schedule(project: Project, count: int, rate: Fraction) -> list[int]:
         if fade:
             start_frames.update(range(start, min(end, index(cue.start_ms + fade) + 1)))
             start_frames.update(range(max(start, index(cue.end_ms - fade)), end))
-        if project.style.get('preset') == 'karaoke':
-            for word in cue.words:
-                start_frames.update((index(word.start_ms), index(word.end_ms)))
     return sorted(start_frames)
 
 

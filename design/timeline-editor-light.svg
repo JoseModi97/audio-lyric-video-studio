@@ -1,0 +1,295 @@
+<?xml version='1.0' encoding='utf-8'?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="944" viewBox="0 0 1440 944" role="img">
+  <title>Timeline editor — Audio &amp; Lyric Video Studio — Light theme</title>
+  <g transform="translate(0 0)" aria-label="Timeline editor">
+    <rect width="1440" height="944" rx="0" fill="#f5f1fc" />
+    <g transform="translate(0 0)" aria-label="Project toolbar">
+      <rect width="1440" height="84" rx="0" fill="#f5f1fc" />
+      <g transform="translate(24 22)" aria-label="Project mark">
+        <rect width="38" height="38" rx="9" fill="#e9dfff" />
+      </g>
+      <text x="33" y="43.79" fill="#5939c6" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" aria-label="Project monogram">AL</text>
+      <text x="76" y="36.09" fill="#251838" font-family="Inter, Segoe UI, sans-serif" font-size="23" font-weight="700" aria-label="Project name">After the Rain</text>
+      <text x="77" y="59.96" fill="#625475" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="400" aria-label="after-the-rain.wav">after-the-rain.wav</text>
+      <g transform="translate(978 24)" aria-label="Reference lyrics">
+        <rect width="124" height="36" rx="7" fill="#f8f4fe" />
+        <text x="62" y="22.68" fill="#251838" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">Reference lyrics</text>
+      </g>
+      <g transform="translate(1112 24)" aria-label="Transcribe">
+        <rect width="94" height="36" rx="7" fill="#f8f4fe" />
+        <text x="47" y="22.68" fill="#251838" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">Transcribe</text>
+      </g>
+      <g transform="translate(1216 24)" aria-label="Style">
+        <rect width="68" height="36" rx="7" fill="#f8f4fe" />
+        <text x="34" y="22.68" fill="#251838" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">Style</text>
+      </g>
+      <g transform="translate(1294 24)" aria-label="Export">
+        <rect width="122" height="36" rx="7" fill="#5939c6" />
+        <text x="61" y="22.68" fill="#ffffff" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">Export</text>
+      </g>
+      <g transform="translate(24 83)" aria-label="Toolbar divider">
+        <rect width="1392" height="1" rx="0" fill="#d9cdec" />
+      </g>
+    </g>
+    <g transform="translate(24 102)" aria-label="Preview monitor">
+      <rect width="806" height="484" rx="10" fill="#ffffff" />
+      <text x="18" y="30.28" fill="#251838" font-family="Inter, Segoe UI, sans-serif" font-size="16" font-weight="700" aria-label="Preview">Preview</text>
+      <g transform="translate(555 9)" aria-label="Centered lyric">
+        <rect width="130" height="36" rx="7" fill="#f8f4fe" />
+        <text x="65" y="22.68" fill="#251838" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">Centered lyric</text>
+      </g>
+      <g transform="translate(694 9)" aria-label="Safe guides">
+        <rect width="94" height="36" rx="7" fill="#f8f4fe" />
+        <text x="47" y="22.68" fill="#251838" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">Safe guides</text>
+      </g>
+      <g transform="translate(18 54)" aria-label="Monitor divider">
+        <rect width="770" height="1" rx="0" fill="#d9cdec" />
+      </g>
+      <g transform="translate(18 68)" aria-label="Lyric canvas">
+        <rect width="770" height="369" rx="7" fill="#f0eaf9" />
+        <g transform="translate(59 2)" aria-label="Video frame">
+          <rect width="652" height="365" rx="4" fill="#101520" />
+        </g>
+        <g transform="translate(101 30)" aria-label="Action safe">
+          <rect width="568" height="309" rx="0" fill="none" stroke="#bdb4cd" stroke-opacity="0.35" stroke-width="1" stroke-dasharray="5 4" />
+        </g>
+        <g transform="translate(124 52)" aria-label="Title safe">
+          <rect width="522" height="264" rx="0" fill="none" stroke="#bdb4cd" stroke-opacity="0.24" stroke-width="1" stroke-dasharray="5 4" />
+        </g>
+        <text x="152" y="193.9" fill="#f7f3ff" font-family="Inter, Segoe UI, sans-serif" font-size="30" font-weight="700" aria-label="Active preview lyric">Meet me where the light breaks</text>
+      </g>
+      <text x="18" y="463.96" fill="#5939c6" font-family="Roboto Mono, Segoe UI, sans-serif" font-size="12" font-weight="400" aria-label="Timecode">00:00:08.680</text>
+      <text x="696" y="464.96" fill="#625475" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="400" aria-label="16:9 preview">16:9 preview</text>
+    </g>
+    <g transform="translate(850 102)" aria-label="Cue inspector">
+      <rect width="566" height="484" rx="10" fill="#ffffff" />
+      <text x="17" y="30.28" fill="#251838" font-family="Inter, Segoe UI, sans-serif" font-size="16" font-weight="700" aria-label="Subtitle cues">Subtitle cues</text>
+      <text x="356" y="29.96" fill="#625475" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="400" aria-label="5 cues">5 cues</text>
+      <g transform="translate(410 9)" aria-label="Import subtitles">
+        <rect width="139" height="36" rx="7" fill="#f8f4fe" />
+        <text x="69.5" y="22.68" fill="#251838" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">Import subtitles</text>
+      </g>
+      <g transform="translate(17 54)" aria-label="Inspector divider">
+        <rect width="532" height="1" rx="0" fill="#d9cdec" />
+      </g>
+      <text x="28" y="77.96" fill="#625475" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="400" aria-label="START">START</text>
+      <text x="144" y="77.96" fill="#625475" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="400" aria-label="END">END</text>
+      <text x="258" y="77.96" fill="#625475" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="400" aria-label="LYRIC">LYRIC</text>
+      <g transform="translate(17 89)" aria-label="Cue row / Default">
+        <rect width="512" height="38" rx="6" fill="#ffffff" />
+        <text x="11" y="25.13" fill="#251838" font-family="Roboto Mono, Segoe UI, sans-serif" font-size="11" font-weight="400" aria-label="Timecode">00:00:01.200</text>
+        <text x="127" y="25.13" fill="#251838" font-family="Roboto Mono, Segoe UI, sans-serif" font-size="11" font-weight="400" aria-label="Timecode">00:00:04.240</text>
+        <text x="241" y="24.79" fill="#251838" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="400" aria-label="Cue text">The sky is clearing</text>
+      </g>
+      <g transform="translate(28 127)" aria-label="Cue separator">
+        <rect width="494" height="1" rx="0" fill="#d9cdec" />
+      </g>
+      <g transform="translate(17 128)" aria-label="Cue row / Default">
+        <rect width="512" height="38" rx="6" fill="#ffffff" />
+        <text x="11" y="25.13" fill="#251838" font-family="Roboto Mono, Segoe UI, sans-serif" font-size="11" font-weight="400" aria-label="Timecode">00:00:04.800</text>
+        <text x="127" y="25.13" fill="#251838" font-family="Roboto Mono, Segoe UI, sans-serif" font-size="11" font-weight="400" aria-label="Timecode">00:00:08.000</text>
+        <text x="241" y="24.79" fill="#251838" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="400" aria-label="Cue text">I hear the city breathing</text>
+      </g>
+      <g transform="translate(28 166)" aria-label="Cue separator">
+        <rect width="494" height="1" rx="0" fill="#d9cdec" />
+      </g>
+      <g transform="translate(17 167)" aria-label="Cue row / Active">
+        <rect width="512" height="38" rx="6" fill="#e9dfff" />
+        <text x="11" y="25.13" fill="#5939c6" font-family="Roboto Mono, Segoe UI, sans-serif" font-size="11" font-weight="400" aria-label="Timecode">00:00:08.360</text>
+        <text x="127" y="25.13" fill="#5939c6" font-family="Roboto Mono, Segoe UI, sans-serif" font-size="11" font-weight="400" aria-label="Timecode">00:00:11.120</text>
+        <text x="241" y="24.79" fill="#5939c6" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" aria-label="Cue text">Meet me where the light breaks</text>
+      </g>
+      <g transform="translate(17 206)" aria-label="Cue row / Default">
+        <rect width="512" height="38" rx="6" fill="#ffffff" />
+        <text x="11" y="25.13" fill="#251838" font-family="Roboto Mono, Segoe UI, sans-serif" font-size="11" font-weight="400" aria-label="Timecode">00:00:11.560</text>
+        <text x="127" y="25.13" fill="#251838" font-family="Roboto Mono, Segoe UI, sans-serif" font-size="11" font-weight="400" aria-label="Timecode">00:00:14.920</text>
+        <text x="241" y="24.79" fill="#251838" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="400" aria-label="Cue text">Let the quiet carry us</text>
+      </g>
+      <g transform="translate(28 244)" aria-label="Cue separator">
+        <rect width="494" height="1" rx="0" fill="#d9cdec" />
+      </g>
+      <g transform="translate(17 245)" aria-label="Cue row / Default">
+        <rect width="512" height="38" rx="6" fill="#ffffff" />
+        <text x="11" y="25.13" fill="#251838" font-family="Roboto Mono, Segoe UI, sans-serif" font-size="11" font-weight="400" aria-label="Timecode">00:00:15.300</text>
+        <text x="127" y="25.13" fill="#251838" font-family="Roboto Mono, Segoe UI, sans-serif" font-size="11" font-weight="400" aria-label="Timecode">00:00:18.240</text>
+        <text x="241" y="24.79" fill="#251838" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="400" aria-label="Cue text">After the rain</text>
+      </g>
+      <g transform="translate(28 283)" aria-label="Cue separator">
+        <rect width="494" height="1" rx="0" fill="#d9cdec" />
+      </g>
+      <g transform="translate(17 293)" aria-label="Insert">
+        <rect width="67" height="36" rx="7" fill="#f8f4fe" />
+        <text x="33.5" y="22.68" fill="#251838" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">Insert</text>
+      </g>
+      <g transform="translate(92 293)" aria-label="Split">
+        <rect width="62" height="36" rx="7" fill="#f8f4fe" />
+        <text x="31" y="22.68" fill="#251838" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">Split</text>
+      </g>
+      <g transform="translate(162 293)" aria-label="Merge">
+        <rect width="68" height="36" rx="7" fill="#f8f4fe" />
+        <text x="34" y="22.68" fill="#251838" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">Merge</text>
+      </g>
+      <g transform="translate(238 293)" aria-label="Set start">
+        <rect width="78" height="36" rx="7" fill="#f8f4fe" />
+        <text x="39" y="22.68" fill="#251838" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">Set start</text>
+      </g>
+      <g transform="translate(324 293)" aria-label="Set end">
+        <rect width="76" height="36" rx="7" fill="#f8f4fe" />
+        <text x="38" y="22.68" fill="#251838" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">Set end</text>
+      </g>
+      <g transform="translate(408 293)" aria-label="Edit active">
+        <rect width="141" height="36" rx="7" fill="#f8f4fe" />
+        <text x="70.5" y="22.68" fill="#251838" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">Edit active</text>
+      </g>
+      <g transform="translate(17 341)" aria-label="Cue editor divider">
+        <rect width="532" height="1" rx="0" fill="#d9cdec" />
+      </g>
+      <text x="17" y="367.28" fill="#251838" font-family="Inter, Segoe UI, sans-serif" font-size="16" font-weight="700" aria-label="Final cue text">Final cue text</text>
+      <text x="467" y="365.96" fill="#5939c6" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="700" aria-label="Alignment">Matched</text>
+      <g transform="translate(17 382)" aria-label="Text field">
+        <rect width="532" height="45" rx="6" fill="#f0eaf9" stroke="#d9cdec" stroke-width="1" />
+      </g>
+      <text x="29" y="408.62" fill="#251838" font-family="Inter, Segoe UI, sans-serif" font-size="14" font-weight="400" aria-label="Selected lyrics">Meet me where the light breaks</text>
+      <g transform="translate(309 436)" aria-label="Use detected">
+        <rect width="112" height="36" rx="7" fill="#f8f4fe" />
+        <text x="56" y="22.68" fill="#251838" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">Use detected</text>
+      </g>
+      <g transform="translate(429 436)" aria-label="Use reference">
+        <rect width="120" height="36" rx="7" fill="#f8f4fe" />
+        <text x="60" y="22.68" fill="#251838" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">Use reference</text>
+      </g>
+    </g>
+    <g transform="translate(24 604)" aria-label="Timeline and transport">
+      <rect width="1392" height="288" rx="10" fill="#ffffff" />
+      <text x="18" y="29.28" fill="#251838" font-family="Inter, Segoe UI, sans-serif" font-size="16" font-weight="700" aria-label="Timeline">Timeline</text>
+      <text x="965" y="28.96" fill="#251838" font-family="Roboto Mono, Segoe UI, sans-serif" font-size="12" font-weight="400" aria-label="Timecode">00:00:08.680 / 00:00:21.400</text>
+      <text x="1209" y="29.96" fill="#625475" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="400" aria-label="Zoom">Zoom</text>
+      <g transform="translate(1260 25)" aria-label="Zoom track">
+        <rect width="94" height="3" rx="2" fill="#d9cdec" />
+      </g>
+      <g transform="translate(1260 25)" aria-label="Zoom fill">
+        <rect width="41" height="3" rx="2" fill="#5939c6" />
+      </g>
+      <g transform="translate(1298 21)" aria-label="Zoom thumb">
+        <rect width="11" height="11" rx="6" fill="#5939c6" />
+      </g>
+      <g transform="translate(18 55)" aria-label="Audio and cue tracks">
+        <rect width="1356" height="159" rx="6" fill="#f0eaf9" />
+        <g transform="translate(0 0)" aria-label="Track labels">
+          <rect width="100" height="159" rx="0" fill="#f8f4fe" />
+        </g>
+        <text x="12" y="61.96" fill="#625475" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="400" aria-label="Audio">Audio</text>
+        <text x="12" y="125.96" fill="#625475" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="400" aria-label="Lyrics">Lyrics</text>
+        <g transform="translate(0 104)" aria-label="Track divider">
+          <rect width="1356" height="1" rx="0" fill="#d9cdec" />
+        </g>
+        <text x="116" y="20.13" fill="#625475" font-family="Roboto Mono, Segoe UI, sans-serif" font-size="11" font-weight="400" aria-label="Timecode">00:00</text>
+        <g transform="translate(116 30)" aria-label="Time grid">
+          <rect width="1" height="120" rx="0" fill="#d9cdec" />
+        </g>
+        <text x="285" y="20.13" fill="#625475" font-family="Roboto Mono, Segoe UI, sans-serif" font-size="11" font-weight="400" aria-label="Timecode">00:03</text>
+        <g transform="translate(285 30)" aria-label="Time grid">
+          <rect width="1" height="120" rx="0" fill="#d9cdec" />
+        </g>
+        <text x="454" y="20.13" fill="#625475" font-family="Roboto Mono, Segoe UI, sans-serif" font-size="11" font-weight="400" aria-label="Timecode">00:06</text>
+        <g transform="translate(454 30)" aria-label="Time grid">
+          <rect width="1" height="120" rx="0" fill="#d9cdec" />
+        </g>
+        <text x="623" y="20.13" fill="#625475" font-family="Roboto Mono, Segoe UI, sans-serif" font-size="11" font-weight="400" aria-label="Timecode">00:09</text>
+        <g transform="translate(623 30)" aria-label="Time grid">
+          <rect width="1" height="120" rx="0" fill="#d9cdec" />
+        </g>
+        <text x="792" y="20.13" fill="#625475" font-family="Roboto Mono, Segoe UI, sans-serif" font-size="11" font-weight="400" aria-label="Timecode">00:12</text>
+        <g transform="translate(792 30)" aria-label="Time grid">
+          <rect width="1" height="120" rx="0" fill="#d9cdec" />
+        </g>
+        <text x="961" y="20.13" fill="#625475" font-family="Roboto Mono, Segoe UI, sans-serif" font-size="11" font-weight="400" aria-label="Timecode">00:15</text>
+        <g transform="translate(961 30)" aria-label="Time grid">
+          <rect width="1" height="120" rx="0" fill="#d9cdec" />
+        </g>
+        <text x="1130" y="20.13" fill="#625475" font-family="Roboto Mono, Segoe UI, sans-serif" font-size="11" font-weight="400" aria-label="Timecode">00:18</text>
+        <g transform="translate(1130 30)" aria-label="Time grid">
+          <rect width="1" height="120" rx="0" fill="#d9cdec" />
+        </g>
+        <text x="1299" y="20.13" fill="#625475" font-family="Roboto Mono, Segoe UI, sans-serif" font-size="11" font-weight="400" aria-label="Timecode">00:21</text>
+        <g transform="translate(1299 30)" aria-label="Time grid">
+          <rect width="1" height="120" rx="0" fill="#d9cdec" />
+        </g>
+        <g transform="translate(106 33)" aria-label="Audio waveform / sample signal">
+          <path d="M2 26.00V40.00 M5 18.81V47.19 M8 15.49V50.51 M11 17.61V48.39 M14 20.89V45.11 M17 17.90V48.10 M20 18.66V47.34 M23 18.85V47.15 M26 15.39V50.61 M29 7.82V58.18 M32 5.26V60.74 M35 7.88V58.12 M38 5.32V60.68 M41 3.31V62.69 M44 7.20V58.80 M47 15.74V50.26 M50 15.33V50.67 M53 17.45V48.55 M56 19.27V46.73 M59 19.86V46.14 M62 13.26V52.74 M65 11.72V54.28 M68 15.83V50.17 M71 18.49V47.51 M74 16.44V49.56 M77 18.64V47.36 M80 23.19V42.81 M83 20.93V45.07 M86 17.82V48.18 M89 20.28V45.72 M92 22.80V43.20 M95 15.88V50.12 M98 10.15V55.85 M101 9.25V56.75 M104 11.09V54.91 M107 4.87V61.13 M110 3.68V62.32 M113 8.47V57.53 M116 13.18V52.82 M119 12.72V53.28 M122 16.90V49.10 M125 21.66V44.34 M128 17.07V48.93 M131 10.54V55.46 M134 9.68V56.32 M137 14.04V51.96 M140 11.78V54.22 M143 10.95V55.05 M146 15.25V50.75 M149 22.56V43.44 M152 19.45V46.55 M155 19.00V47.00 M158 21.88V44.12 M161 23.59V42.41 M164 17.07V48.93 M167 13.88V52.12 M170 14.82V51.18 M173 12.26V53.74 M176 6.58V59.42 M179 6.39V59.61 M182 11.56V54.44 M185 11.14V54.86 M188 11.46V54.54 M191 17.22V48.78 M194 24.67V41.33 M197 15.41V50.59 M200 9.65V56.35 M203 9.53V56.47 M206 11.32V54.68 M209 6.57V59.43 M212 6.96V59.04 M215 12.77V53.23 M218 16.33V49.67 M221 15.14V50.86 M224 17.78V48.22 M227 23.73V42.27 M230 22.10V43.90 M233 18.78V47.22 M236 18.54V47.46 M239 21.30V44.70 M242 14.72V51.28 M245 10.29V55.71 M248 11.18V54.82 M251 14.73V51.27 M254 10.76V55.24 M257 11.82V54.18 M260 18.51V47.49 M263 23.68V42.32 M266 14.93V51.07 M269 10.57V55.43 M272 11.19V54.81 M275 7.82V58.18 M278 3.39V62.61 M281 4.88V61.12 M284 11.48V54.52 M287 10.81V55.19 M290 11.59V54.41 M293 16.98V49.02 M296 24.44V41.56 M299 19.78V46.22 M302 17.35V48.65 M305 20.61V45.39 M308 24.02V41.98 M311 18.20V47.80 M314 15.62V50.38 M317 17.60V48.40 M320 16.07V49.93 M323 12.16V53.84 M326 13.88V52.12 M329 20.79V45.21 M332 21.36V44.64 M335 15.52V50.48 M338 13.07V52.93 M341 14.37V51.63 M344 6.20V59.80 M347 2.56V63.44 M350 4.94V61.06 M353 8.92V57.08 M356 6.65V59.35 M359 9.25V56.75 M362 16.74V49.26 M365 20.96V45.04 M368 18.61V47.39 M371 16.63V49.37 M374 19.89V46.11 M377 17.87V48.13 M380 15.84V50.16 M383 19.07V46.93 M386 24.96V41.04 M389 18.64V47.36 M392 15.30V50.70 M395 17.55V48.45 M398 22.09V43.91 M401 19.36V46.64 M404 16.99V49.01 M407 16.74V49.26 M410 14.12V51.88 M413 6.58V59.42 M416 4.13V61.87 M419 7.13V58.87 M422 6.03V59.97 M425 4.37V61.63 M428 8.46V57.54 M431 17.17V48.83 M434 17.65V48.35 M437 18.64V47.36 M440 17.33V48.67 M443 19.12V46.88 M446 12.87V53.13 M449 11.51V54.49 M452 15.77V50.23 M455 19.50V46.50 M458 17.31V48.69 M461 19.05V46.95 M464 22.49V43.51 M467 21.43V44.57 M470 18.50V47.50 M473 19.05V46.95 M476 21.07V44.93 M479 14.79V51.21 M482 8.82V57.18 M485 7.89V58.11 M488 10.95V55.05 M491 5.17V60.83 M494 4.29V61.71 M497 9.39V56.61 M500 15.38V50.62 M503 15.01V50.99 M506 18.92V47.08 M509 19.25V46.75 M512 15.81V50.19 M515 9.52V56.48 M518 8.89V57.11 M521 13.61V52.39 M524 12.59V53.41 M527 11.77V54.23 M530 15.84V50.16 M533 23.27V42.73 M536 20.27V45.73 M539 18.93V47.07 M542 21.40V44.60 M545 23.31V42.69 M548 16.30V49.70 M551 12.64V53.36 M554 13.40V52.60 M557 11.93V54.07 M560 6.47V59.53 M563 6.50V59.50 M566 12.07V53.93 M569 13.01V52.99 M572 13.46V52.54 M575 19.12V46.88 M578 22.05V43.95 M581 13.75V52.25 M584 8.08V57.92 M587 8.20V57.80 M590 11.38V54.62 M593 7.03V58.97 M596 7.57V58.43 M599 13.42V52.58 M602 17.90V48.10 M605 16.38V49.62 M608 18.41V47.59 M611 23.54V42.46 M614 22.50V43.50 M617 18.45V47.55 M620 17.57V48.43 M623 20.03V45.97 M626 14.28V51.72 M629 9.81V56.19 M632 10.82V55.18 M635 15.66V50.34 M638 12.09V53.91 M641 13.32V52.68 M644 20.10V45.90 M647 21.96V44.04 M650 13.03V52.97 M653 8.60V57.40 M656 9.44V56.56 M659 7.47V58.53 M662 3.43V62.57 M665 5.18V60.82 M668 12.09V53.91 M671 12.52V53.48 M674 13.10V52.90 M677 18.06V47.94 M680 25.80V40.20 M683 19.38V46.62 M686 17.07V48.93 M689 20.45V45.55 M692 24.49V41.51 M695 17.76V48.24 M698 14.88V51.12 M701 16.84V49.16 M704 16.52V49.48 M707 12.86V53.14 M710 14.75V51.25 M713 21.90V44.10 M716 20.85V45.15 M719 13.61V52.39 M722 10.92V55.08 M725 12.39V53.61 M728 5.48V60.52 M731 2.14V63.86 M734 4.88V61.12 M737 10.25V55.75 M740 8.28V57.72 M743 10.83V55.17 M746 18.13V47.87 M749 23.01V42.99 M752 17.45V48.55 M755 15.57V50.43 M758 19.09V46.91 M761 18.32V47.68 M764 16.34V49.66 M767 19.41V46.59 M770 23.95V42.05 M773 18.60V47.40 M776 15.31V50.69 M779 17.70V48.30 M782 23.47V42.53 M785 20.01V45.99 M788 15.27V50.73 M791 14.66V51.34 M794 12.97V53.03 M797 5.56V60.44 M800 3.30V62.70 M803 6.70V59.30 M806 7.06V58.94 M809 5.73V60.27 M812 9.92V56.08 M815 18.72V47.28 M818 20.00V46.00 M821 16.84V49.16 M824 15.57V50.43 M827 18.60V47.40 M830 12.73V53.27 M833 11.53V54.47 M836 15.87V50.13 M839 20.59V45.41 M842 18.19V47.81 M845 19.26V46.74 M848 21.94V44.06 M851 22.10V43.90 M854 19.36V46.64 M857 17.72V48.28 M860 19.30V46.70 M863 13.75V52.25 M866 7.65V58.35 M869 6.76V59.24 M872 10.48V55.52 M875 5.79V60.21 M878 5.22V60.78 M881 10.58V55.42 M884 17.76V48.24 M887 17.40V48.60 M890 17.50V48.50 M893 16.97V49.03 M896 14.76V51.24 M899 8.76V57.24 M902 8.37V57.63 M905 13.40V52.60 M908 13.58V52.42 M911 12.70V53.30 M914 16.45V49.55 M917 23.56V42.44 M920 20.97V45.03 M923 18.94V47.06 M926 20.62V45.38 M929 22.92V43.08 M932 15.51V50.49 M935 11.47V54.53 M938 12.12V53.88 M941 11.81V54.19 M944 6.63V59.37 M947 6.91V59.09 M950 12.85V53.15 M953 15.10V50.90 M956 15.63V50.37 M959 19.21V46.79 M962 19.49V46.51 M965 12.26V53.74 M968 6.76V59.24 M971 7.16V58.84 M974 11.71V54.29 M977 7.77V58.23 M980 8.39V57.61 M983 14.20V51.80 M986 19.49V46.51 M989 17.59V48.41 M992 18.94V47.06 M995 22.88V43.12 M998 23.06V42.94 M1001 18.03V47.97 M1004 16.57V49.43 M1007 18.78V47.22 M1010 13.97V52.03 M1013 9.54V56.46 M1016 10.70V55.30 M1019 16.60V49.40 M1022 13.68V52.32 M1025 15.04V50.96 M1028 21.64V44.36 M1031 20.25V45.75 M1034 11.27V54.73 M1037 6.86V59.14 M1040 7.97V58.03 M1043 7.44V58.56 M1046 3.78V62.22 M1049 5.77V60.23 M1052 12.90V53.10 M1055 14.34V51.66 M1058 14.64V51.36 M1061 19.08V46.92 M1064 24.65V41.35 M1067 19.18V46.82 M1070 17.00V49.00 M1073 20.45V45.55 M1076 24.34V41.66 M1079 17.35V48.65 M1082 14.25V51.75 M1085 16.25V49.75 M1088 17.18V48.82 M1091 13.79V52.21 M1094 15.83V50.17 M1097 23.16V42.84 M1100 19.31V46.69 M1103 11.76V54.24 M1106 8.93V57.07 M1109 10.64V55.36 M1112 5.06V60.94 M1115 2.06V63.94 M1118 5.13V60.87 M1121 11.84V54.16 M1124 10.11V55.89 M1127 12.53V53.47 M1130 19.52V46.48 M1133 23.45V42.55 M1136 16.48V49.52 M1139 14.73V51.27 M1142 18.50V47.50 M1145 18.93V47.07 M1148 16.97V49.03 M1151 19.78V46.22 M1154 23.01V42.99 M1157 18.71V47.29 M1160 15.52V50.48 M1163 18.06V47.94 M1166 25.03V40.97 M1169 18.81V47.19 M1172 13.54V52.46 M1175 12.65V53.35 M1178 11.99V54.01 M1181 4.81V61.19 M1184 2.78V63.22 M1187 6.59V59.41 M1190 8.39V57.61 M1193 7.34V58.66 M1196 11.57V54.43 M1199 20.32V45.68 M1202 21.87V44.13 M1205 15.19V50.81 M1208 14.03V51.97 M1211 17.63V48.37 M1214 12.83V53.17 M1217 11.76V54.24 M1220 16.10V49.90 M1223 21.73V44.27 M1226 19.05V46.95 M1229 18.76V47.24 M1232 21.56V44.44 M1235 22.96V43.04" stroke="#7859c4" stroke-width="2" stroke-linecap="round" />
+        </g>
+        <g transform="translate(146 117)" aria-label="Cue clip">
+          <rect width="172" height="29" rx="5" fill="#e9dfff" />
+        </g>
+        <text x="154" y="134.13" fill="#251838" font-family="Inter, Segoe UI, sans-serif" font-size="11" font-weight="400" aria-label="Cue label">The sky is clearing</text>
+        <g transform="translate(350 117)" aria-label="Cue clip">
+          <rect width="182" height="29" rx="5" fill="#e9dfff" />
+        </g>
+        <text x="358" y="134.13" fill="#251838" font-family="Inter, Segoe UI, sans-serif" font-size="11" font-weight="400" aria-label="Cue label">I hear the city breathing</text>
+        <g transform="translate(566 117)" aria-label="Cue clip">
+          <rect width="196" height="29" rx="5" fill="#5939c6" />
+        </g>
+        <text x="574" y="134.13" fill="#ffffff" font-family="Inter, Segoe UI, sans-serif" font-size="11" font-weight="700" aria-label="Cue label">Meet me where the light breaks</text>
+        <g transform="translate(797 117)" aria-label="Cue clip">
+          <rect width="185" height="29" rx="5" fill="#e9dfff" />
+        </g>
+        <text x="805" y="134.13" fill="#251838" font-family="Inter, Segoe UI, sans-serif" font-size="11" font-weight="400" aria-label="Cue label">Let the quiet carry us</text>
+        <g transform="translate(1011 117)" aria-label="Cue clip">
+          <rect width="166" height="29" rx="5" fill="#e9dfff" />
+        </g>
+        <text x="1019" y="134.13" fill="#251838" font-family="Inter, Segoe UI, sans-serif" font-size="11" font-weight="400" aria-label="Cue label">After the rain</text>
+        <g transform="translate(584 5)" aria-label="Playhead">
+          <rect width="2" height="148" rx="0" fill="#5939c6" />
+        </g>
+        <g transform="translate(580 1)" aria-label="Playhead handle">
+          <rect width="10" height="8" rx="2" fill="#5939c6" />
+        </g>
+      </g>
+      <g transform="translate(18 230)" aria-label="Previous">
+        <rect width="91" height="36" rx="7" fill="#f8f4fe" />
+        <text x="45.5" y="22.68" fill="#251838" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">Previous</text>
+      </g>
+      <g transform="translate(117 230)" aria-label="Play">
+        <rect width="65" height="36" rx="7" fill="#5939c6" />
+        <text x="32.5" y="22.68" fill="#ffffff" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">Play</text>
+      </g>
+      <g transform="translate(190 230)" aria-label="Next">
+        <rect width="62" height="36" rx="7" fill="#f8f4fe" />
+        <text x="31" y="22.68" fill="#251838" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">Next</text>
+      </g>
+      <g transform="translate(260 230)" aria-label="Stop">
+        <rect width="62" height="36" rx="7" fill="#f8f4fe" />
+        <text x="31" y="22.68" fill="#251838" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">Stop</text>
+      </g>
+      <g transform="translate(330 230)" aria-label="1×">
+        <rect width="54" height="36" rx="7" fill="#f8f4fe" />
+        <text x="27" y="22.68" fill="#251838" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">1×</text>
+      </g>
+      <g transform="translate(872 230)" aria-label="Mark in">
+        <rect width="75" height="36" rx="7" fill="#f8f4fe" />
+        <text x="37.5" y="22.68" fill="#251838" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">Mark in</text>
+      </g>
+      <g transform="translate(955 230)" aria-label="Mark out">
+        <rect width="82" height="36" rx="7" fill="#f8f4fe" />
+        <text x="41" y="22.68" fill="#251838" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">Mark out</text>
+      </g>
+      <g transform="translate(1045 230)" aria-label="Loop">
+        <rect width="62" height="36" rx="7" fill="#f8f4fe" />
+        <text x="31" y="22.68" fill="#251838" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">Loop</text>
+      </g>
+      <g transform="translate(1115 230)" aria-label="Snap 1 ms">
+        <rect width="92" height="36" rx="7" fill="#f8f4fe" />
+        <text x="46" y="22.68" fill="#251838" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">Snap 1 ms</text>
+      </g>
+      <g transform="translate(1215 230)" aria-label="Tap timing">
+        <rect width="141" height="36" rx="7" fill="#f8f4fe" />
+        <text x="70.5" y="22.68" fill="#251838" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">Tap timing</text>
+      </g>
+    </g>
+    <g transform="translate(26 914)" aria-label="Ready indicator">
+      <rect width="7" height="7" rx="4" fill="#5939c6" />
+    </g>
+    <text x="44" y="920.96" fill="#625475" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="400" aria-label="Waveform ready">Waveform ready</text>
+    <text x="1295" y="920.96" fill="#625475" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="400" aria-label="Local processing">Local processing</text>
+  </g>
+</svg>

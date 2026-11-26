@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 
+from PySide6.QtGui import QColor, QPalette
+
 
 @dataclass(frozen=True)
 class StudioPalette:
@@ -20,20 +22,50 @@ class StudioPalette:
     warning: str
 
 
+DEFAULT_THEME = "Dark"
+
 PALETTES = {
     "Dark": StudioPalette(
-        "#121517", "#191e21", "#0d1012", "#21272a", "#30383b", "#f1f4ec", "#a5afab",
-        "#c2ef7a", "#192210", "#263524", "#273034", "#86ad72", "#f2c883",
+        "#13121a", "#1d1a28", "#100e17", "#252033", "#352c49", "#f7f3ff", "#bdb4cd",
+        "#bda7ff", "#211437", "#32264c", "#2b233c", "#9778eb", "#f6bc78",
     ),
     "Light": StudioPalette(
-        "#edf1eb", "#fafbf7", "#e7ece5", "#f4f6ef", "#c4cfc1", "#17231a", "#42524a",
-        "#365b32", "#ffffff", "#e0ead3", "#e0e8df", "#4d7147", "#795020",
-    ),
-    "High contrast": StudioPalette(
-        "#000000", "#111111", "#000000", "#161616", "#c1c9be", "#ffffff", "#d5dfd1",
-        "#caff78", "#11170c", "#25361b", "#323e33", "#d3f6ac", "#ffd285",
+        "#f5f1fc", "#ffffff", "#f0eaf9", "#f8f4fe", "#d9cdec", "#251838", "#625475",
+        "#5939c6", "#ffffff", "#e9dfff", "#efe7f9", "#7859c4", "#795020",
     ),
 }
+
+
+def qt_palette(studio: StudioPalette) -> QPalette:
+    """Theme standard Qt controls alongside Studio's custom-painted widgets."""
+    role = QPalette.ColorRole
+    palette = QPalette()
+    for color_role, color in {
+        role.Window: studio.shell,
+        role.WindowText: studio.ink,
+        role.Base: studio.track,
+        role.AlternateBase: studio.panel,
+        role.Text: studio.ink,
+        role.Button: studio.field,
+        role.ButtonText: studio.ink,
+        role.PlaceholderText: studio.muted,
+        role.Highlight: studio.accent,
+        role.HighlightedText: studio.accent_ink,
+        role.ToolTipBase: studio.panel,
+        role.ToolTipText: studio.ink,
+        role.Link: studio.accent,
+        role.LinkVisited: studio.muted,
+        role.BrightText: studio.accent_ink,
+        role.Light: studio.selected,
+        role.Midlight: studio.rule,
+        role.Mid: studio.field,
+        role.Dark: studio.track,
+        role.Shadow: studio.track,
+    }.items():
+        palette.setColor(color_role, QColor(color))
+    for color_role in (role.WindowText, role.Text, role.ButtonText):
+        palette.setColor(QPalette.ColorGroup.Disabled, color_role, QColor(studio.muted))
+    return palette
 
 
 def stylesheet(palette: StudioPalette, scale: int) -> str:
@@ -51,7 +83,7 @@ def stylesheet(palette: StudioPalette, scale: int) -> str:
         QMenu::item:selected, QMenuBar::item:selected {{ background: {p.selected}; }}
         QStatusBar {{ border-top: 1px solid {p.rule}; color: {p.muted}; }}
         QWidget#header {{ background: {p.panel}; border-bottom: 1px solid {p.rule}; }}
-        QFrame#section, QFrame#recentCard {{ background: {p.panel}; border: 1px solid {p.rule}; border-radius: 9px; }}
+        QFrame#section, QFrame#recentCard {{ background: {p.panel}; border: 1px solid {p.rule}; border-radius: 12px; }}
         QFrame#rule {{ border: 0; background: {p.rule}; }}
         QLabel#heading {{ font-size: {scaled(16)}pt; font-weight: 700; }}
         QLabel#brand {{ font-size: {scaled(12)}pt; font-weight: 700; }}
@@ -68,7 +100,7 @@ def stylesheet(palette: StudioPalette, scale: int) -> str:
         QLabel#saveIndicator {{ color: {p.muted}; }}
         QLabel#saveIndicator[dirty="false"] {{ color: {p.accent}; }}
         QPushButton, QComboBox, QLineEdit, QSpinBox, QDoubleSpinBox {{
-            color: {p.ink}; background: {p.field}; border: 1px solid {p.rule}; border-radius: 5px;
+            color: {p.ink}; background: {p.field}; border: 1px solid {p.rule}; border-radius: 7px;
             padding: 5px 10px; min-height: 20px;
         }}
         QPushButton:hover, QComboBox:hover {{ background: {p.selected}; }}
@@ -85,7 +117,7 @@ def stylesheet(palette: StudioPalette, scale: int) -> str:
         QPushButton#toolbarLink:focus {{ border-color: {p.accent}; }}
         QComboBox QAbstractItemView {{ color: {p.ink}; background: {p.field}; selection-background-color: {p.selected}; }}
         QListWidget, QTableView, QPlainTextEdit {{
-            color: {p.ink}; background: {p.track}; border: 1px solid {p.rule}; border-radius: 5px;
+            color: {p.ink}; background: {p.track}; border: 1px solid {p.rule}; border-radius: 7px;
             selection-background-color: {p.active}; selection-color: {p.ink};
         }}
         QTableView#cueTable, QListWidget#recentList {{ border: 0; background: {p.panel}; }}

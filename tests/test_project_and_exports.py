@@ -72,6 +72,45 @@ def test_export_refuses_to_overwrite_source_or_project(tmp_path):
     assert load_project(project.file).media_path == source
 
 
+@pytest.mark.skipif(os.name != 'nt', reason='Windows Qt render path')
+def test_legacy_karaoke_renders_a_whole_timed_line(tmp_path):
+    source = tmp_path / 'original.wav'
+    source.write_bytes(b'local source')
+    project = create_project(tmp_path / 'session', source)
+    cue = Cue(100, 600, 'Timed lyric', words=[WordTiming(100, 300, 'Timed'), WordTiming(300, 600, 'lyric')])
+    project.replace_cues([cue])
+    project.style.update(preset='karaoke', font_size=100)
+    project.save()
+
+    reopened = load_project(project.file)
+    assert reopened.style == {'preset': 'centered', 'font_size': 100}
+    assert reopened.cues == [cue]
+
+    check_rendering = """
+import sys
+from pathlib import Path
+
+from PySide6.QtGui import QGuiApplication
+
+from lyric_studio.project import load_project
+from lyric_studio.visuals import render_frame
+
+app = QGuiApplication([])
+project = load_project(Path(sys.argv[1]))
+legacy_style = dict(project.style, preset='karaoke')
+first_word = render_frame(project.cues, 150, 320, 180, legacy_style)
+second_word = render_frame(project.cues, 450, 320, 180, legacy_style)
+centered = render_frame(project.cues, 150, 320, 180, project.style)
+before_cue = render_frame(project.cues, 50, 320, 180, project.style)
+assert first_word == second_word == centered
+assert centered != before_cue
+"""
+    completed = subprocess.run([sys.executable, '-B', '-c', check_rendering, str(project.file)],
+                               env=os.environ | {'QT_QPA_PLATFORM': 'offscreen'}, stdin=subprocess.DEVNULL,
+                               capture_output=True, text=True, timeout=30)
+    assert completed.returncode == 0, (completed.stdout, completed.stderr)
+
+
 @pytest.mark.skipif(os.name != 'nt', reason='Windows FFmpeg and Qt release path')
 def test_video_caption_starts_at_cue(tmp_path):
     try:

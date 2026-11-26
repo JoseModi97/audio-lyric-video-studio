@@ -1,56 +1,84 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="944" viewBox="0 0 1440 944" role="img">
-  <title>Project home — Audio &amp; Lyric Video Studio</title>
+<?xml version='1.0' encoding='utf-8'?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1440" height="944" viewBox="0 0 1440 944" role="img">
+  <title>Project home — Audio &amp; Lyric Video Studio — Dark theme</title>
   <g transform="translate(0 0)" aria-label="Project home">
-    <rect width="1440" height="944" rx="0" fill="#121517"/>
-    <g transform="translate(42 34)" aria-label="Studio mark"><rect width="42" height="42" rx="10" fill="#2A3627"/></g>
-    <text x="53" y="57.79" fill="#C2EF7A" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" aria-label="Studio monogram">AL</text>
-    <text x="100" y="59.599999999999994" fill="#F1F4EC" font-family="Inter, Segoe UI, sans-serif" font-size="20" font-weight="700" aria-label="Title">Audio &amp; Lyric Video Studio</text>
-    <g transform="translate(42 100)" aria-label="Top divider"><rect width="1356" height="1" rx="0" fill="#30383B"/></g>
-    <text x="94" y="246.46" fill="#F1F4EC" font-family="Inter, Segoe UI, sans-serif" font-size="62" font-weight="700">Audio &amp; Lyric</text>
-    <text x="94" y="316.46" fill="#F1F4EC" font-family="Inter, Segoe UI, sans-serif" font-size="62" font-weight="700">Video Studio</text>
-    <text x="98" y="374.77" fill="#A5AFAB" font-family="Inter, Segoe UI, sans-serif" font-size="19" font-weight="400" aria-label="Purpose">Transcribe, edit, and export offline.</text>
+    <rect width="1440" height="944" rx="0" fill="#13121a" />
+    <g transform="translate(42 34)" aria-label="Studio icon">
+      <image width="42" height="42" xlink:href="data:image/png;base64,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" />
+    </g>
+    <text x="100" y="59.599999999999994" fill="#f7f3ff" font-family="Inter, Segoe UI, sans-serif" font-size="20" font-weight="700" aria-label="Title">Audio &amp; Lyric Video Studio</text>
+    <g transform="translate(42 100)" aria-label="Top divider">
+      <rect width="1356" height="1" rx="0" fill="#352c49" />
+    </g>
+    <text x="94" y="246.46" fill="#f7f3ff" font-family="Inter, Segoe UI, sans-serif" font-size="62" font-weight="700">Audio &amp; Lyric</text>
+    <text x="94" y="316.46" fill="#f7f3ff" font-family="Inter, Segoe UI, sans-serif" font-size="62" font-weight="700">Video Studio</text>
+    <text x="98" y="374.77" fill="#bdb4cd" font-family="Inter, Segoe UI, sans-serif" font-size="19" font-weight="400" aria-label="Purpose">Transcribe, edit, and export offline.</text>
     <g transform="translate(98 423)" aria-label="New project">
-      <rect width="134" height="36" rx="7" fill="#C2EF7A"/>
-      <text x="67" y="22.68" fill="#192210" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">New project</text>
+      <rect width="134" height="36" rx="7" fill="#bda7ff" />
+      <text x="67" y="22.68" fill="#211437" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">New project</text>
     </g>
     <g transform="translate(242 423)" aria-label="Open project">
-      <rect width="134" height="36" rx="7" fill="#21282B"/>
-      <text x="67" y="22.68" fill="#F1F4EC" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">Open project</text>
+      <rect width="134" height="36" rx="7" fill="#252033" />
+      <text x="67" y="22.68" fill="#f7f3ff" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">Open project</text>
     </g>
-    <text x="98" y="490.96" fill="#A5AFAB" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="400" aria-label="Use audio, lyrics, and artwork you have permission to use.">Use audio, lyrics, and artwork you have permission to use.</text>
-    <g transform="translate(42 884)" aria-label="Footer divider"><rect width="1356" height="1" rx="0" fill="#30383B"/></g>
-    <text x="42" y="914.96" fill="#A5AFAB" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="400" aria-label="Local processing">Local processing</text>
+    <text x="98" y="490.96" fill="#bdb4cd" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="400" aria-label="Use audio, lyrics, and artwork you have permission to use.">Use audio, lyrics, and artwork you have permission to use.</text>
+    <g transform="translate(42 884)" aria-label="Footer divider">
+      <rect width="1356" height="1" rx="0" fill="#352c49" />
+    </g>
+    <text x="42" y="914.96" fill="#bdb4cd" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="400" aria-label="Local processing">Local processing</text>
     <g transform="translate(724 179)" aria-label="Recent projects">
-      <rect width="596" height="422" rx="12" fill="#191E21"/>
-      <text x="24" y="37.769999999999996" fill="#F1F4EC" font-family="Inter, Segoe UI, sans-serif" font-size="19" font-weight="700" aria-label="Heading">Recent projects</text>
-      <g transform="translate(24 67)" aria-label="List divider"><rect width="548" height="1" rx="0" fill="#30383B"/></g>
-      <g transform="translate(24 90)" aria-label="Project tile"><rect width="46" height="46" rx="8" fill="#2A3627"/></g>
-      <text x="34" y="117.62" fill="#C2EF7A" font-family="Inter, Segoe UI, sans-serif" font-size="14" font-weight="700" aria-label="Project tile monogram">At</text>
-      <text x="87" y="107.28" fill="#F1F4EC" font-family="Inter, Segoe UI, sans-serif" font-size="16" font-weight="700" aria-label="Project name">After the Rain</text>
-      <text x="87" y="129.96" fill="#A5AFAB" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="400" aria-label="after-the-rain.wav">after-the-rain.wav</text>
+      <rect width="596" height="422" rx="12" fill="#1d1a28" />
+      <text x="24" y="37.769999999999996" fill="#f7f3ff" font-family="Inter, Segoe UI, sans-serif" font-size="19" font-weight="700" aria-label="Heading">Recent projects</text>
+      <g transform="translate(24 67)" aria-label="List divider">
+        <rect width="548" height="1" rx="0" fill="#352c49" />
+      </g>
+      <g transform="translate(24 90)" aria-label="Project tile">
+        <rect width="46" height="46" rx="8" fill="#32264c" />
+      </g>
+      <text x="34" y="117.62" fill="#bda7ff" font-family="Inter, Segoe UI, sans-serif" font-size="14" font-weight="700" aria-label="Project tile monogram">At</text>
+      <text x="87" y="107.28" fill="#f7f3ff" font-family="Inter, Segoe UI, sans-serif" font-size="16" font-weight="700" aria-label="Project name">After the Rain</text>
+      <text x="87" y="129.96" fill="#bdb4cd" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="400" aria-label="after-the-rain.wav">after-the-rain.wav</text>
       <g transform="translate(480 95)" aria-label="Open">
-        <rect width="92" height="36" rx="7" fill="#21282B"/>
-        <text x="46" y="22.68" fill="#F1F4EC" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">Open</text>
+        <rect width="92" height="36" rx="7" fill="#252033" />
+        <text x="46" y="22.68" fill="#f7f3ff" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">Open</text>
       </g>
-      <g transform="translate(24 157)" aria-label="Project row divider"><rect width="548" height="1" rx="0" fill="#30383B"/></g>
-      <g transform="translate(24 184)" aria-label="Project tile"><rect width="46" height="46" rx="8" fill="#2A3627"/></g>
-      <text x="34" y="211.62" fill="#C2EF7A" font-family="Inter, Segoe UI, sans-serif" font-size="14" font-weight="700" aria-label="Project tile monogram">LT</text>
-      <text x="87" y="201.28" fill="#F1F4EC" font-family="Inter, Segoe UI, sans-serif" font-size="16" font-weight="700" aria-label="Project name">Late Train</text>
-      <text x="87" y="223.96" fill="#A5AFAB" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="400" aria-label="late-train.wav">late-train.wav</text>
+      <g transform="translate(24 157)" aria-label="Project row divider">
+        <rect width="548" height="1" rx="0" fill="#352c49" />
+      </g>
+      <g transform="translate(24 184)" aria-label="Project tile">
+        <rect width="46" height="46" rx="8" fill="#32264c" />
+      </g>
+      <text x="34" y="211.62" fill="#bda7ff" font-family="Inter, Segoe UI, sans-serif" font-size="14" font-weight="700" aria-label="Project tile monogram">LT</text>
+      <text x="87" y="201.28" fill="#f7f3ff" font-family="Inter, Segoe UI, sans-serif" font-size="16" font-weight="700" aria-label="Project name">Late Train</text>
+      <text x="87" y="223.96" fill="#bdb4cd" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="400" aria-label="late-train.wav">late-train.wav</text>
       <g transform="translate(480 189)" aria-label="Open">
-        <rect width="92" height="36" rx="7" fill="#21282B"/>
-        <text x="46" y="22.68" fill="#F1F4EC" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">Open</text>
+        <rect width="92" height="36" rx="7" fill="#252033" />
+        <text x="46" y="22.68" fill="#f7f3ff" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">Open</text>
       </g>
-      <g transform="translate(24 251)" aria-label="Project row divider"><rect width="548" height="1" rx="0" fill="#30383B"/></g>
-      <g transform="translate(24 278)" aria-label="Project tile"><rect width="46" height="46" rx="8" fill="#2A3627"/></g>
-      <text x="34" y="305.62" fill="#C2EF7A" font-family="Inter, Segoe UI, sans-serif" font-size="14" font-weight="700" aria-label="Project tile monogram">FT</text>
-      <text x="87" y="295.28" fill="#F1F4EC" font-family="Inter, Segoe UI, sans-serif" font-size="16" font-weight="700" aria-label="Project name">First Takes</text>
-      <text x="87" y="317.96" fill="#A5AFAB" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="400" aria-label="first-takes.wav">first-takes.wav</text>
+      <g transform="translate(24 251)" aria-label="Project row divider">
+        <rect width="548" height="1" rx="0" fill="#352c49" />
+      </g>
+      <g transform="translate(24 278)" aria-label="Project tile">
+        <rect width="46" height="46" rx="8" fill="#32264c" />
+      </g>
+      <text x="34" y="305.62" fill="#bda7ff" font-family="Inter, Segoe UI, sans-serif" font-size="14" font-weight="700" aria-label="Project tile monogram">FT</text>
+      <text x="87" y="295.28" fill="#f7f3ff" font-family="Inter, Segoe UI, sans-serif" font-size="16" font-weight="700" aria-label="Project name">First Takes</text>
+      <text x="87" y="317.96" fill="#bdb4cd" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="400" aria-label="first-takes.wav">first-takes.wav</text>
       <g transform="translate(480 283)" aria-label="Open">
-        <rect width="92" height="36" rx="7" fill="#21282B"/>
-        <text x="46" y="22.68" fill="#F1F4EC" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">Open</text>
+        <rect width="92" height="36" rx="7" fill="#252033" />
+        <text x="46" y="22.68" fill="#f7f3ff" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">Open</text>
       </g>
-      <g transform="translate(24 345)" aria-label="Project row divider"><rect width="548" height="1" rx="0" fill="#30383B"/></g>
+      <g transform="translate(24 345)" aria-label="Project row divider">
+        <rect width="548" height="1" rx="0" fill="#352c49" />
+      </g>
+    </g>
+    <g transform="translate(1149 39)" aria-label="Dark theme">
+      <rect width="121" height="35" rx="7" fill="#252033" stroke="#352c49" />
+      <text x="60.5" y="22" text-anchor="middle" fill="#f7f3ff" font-family="Inter, Segoe UI, sans-serif" font-size="13">Dark theme</text>
+    </g>
+    <g transform="translate(1281 39)" aria-label="Preferences">
+      <rect width="117" height="35" rx="7" fill="#252033" stroke="#352c49" />
+      <text x="58.5" y="22" text-anchor="middle" fill="#f7f3ff" font-family="Inter, Segoe UI, sans-serif" font-size="13">Preferences</text>
     </g>
   </g>
 </svg>

@@ -9,7 +9,7 @@ from pathlib import Path
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import (
     QColor, QFont, QFontDatabase, QImage, QImageReader, QPainter, QPen,
-    QTextCharFormat, QTextLayout, QTextOption,
+    QTextLayout, QTextOption,
 )
 
 from .project import Cue, local_path
@@ -80,14 +80,12 @@ def _float(style: dict, key: str, lower: float, upper: float) -> float:
         return float(DEFAULT_STYLE[key])
 
 
-def _layout_text(text: str, font: QFont, width: float, spacing: float, alignment, formats=()) -> tuple[QTextLayout, float]:
+def _layout_text(text: str, font: QFont, width: float, spacing: float, alignment) -> tuple[QTextLayout, float]:
     layout = QTextLayout(text.replace('\n', '\u2028'), font)
     options = QTextOption()
     options.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
     options.setAlignment(alignment)
     layout.setTextOption(options)
-    if formats:
-        layout.setFormats(formats)
     layout.beginLayout()
     height = 0.0
     while (line := layout.createLine()).isValid():
@@ -98,29 +96,6 @@ def _layout_text(text: str, font: QFont, width: float, spacing: float, alignment
     return layout, height
 
 
-def _foreground_range(start: int, length: int, color: QColor) -> QTextLayout.FormatRange:
-    entry = QTextLayout.FormatRange()
-    entry.start = start
-    entry.length = length
-    entry.format = QTextCharFormat()
-    entry.format.setForeground(color)
-    return entry
-
-
-def _word_highlight(cue: Cue, time_ms: int, color: QColor) -> list:
-    cursor = 0
-    for word in cue.words:
-        position = cue.text.lower().find(word.text.strip().lower(), cursor)
-        if position < 0:
-            continue
-        cursor = position + len(word.text.strip())
-        if word.start_ms <= time_ms < word.end_ms:
-            start = len(cue.text[:position].encode('utf-16-le')) // 2
-            length = len(cue.text[position:cursor].encode('utf-16-le')) // 2
-            return [_foreground_range(start, length, color)]
-    return []
-
-
 def _draw_caption(painter: QPainter, cue: Cue, box: QRectF, size: int, color: QColor, style: dict, time_ms: int, active: bool) -> None:
     font = QFont()
     font.setFamilies([str(style['font_family']), str(style['fallback_font']), 'Sans Serif'])
@@ -129,11 +104,9 @@ def _draw_caption(painter: QPainter, cue: Cue, box: QRectF, size: int, color: QC
         style['alignment'], Qt.AlignmentFlag.AlignHCenter,
     )
     spacing = _float(style, 'line_spacing', 0.8, 2.4)
-    formats = _word_highlight(cue, time_ms, _color(style.get('karaoke_color', '#67E8C5'), '#67E8C5')) if (
-        active and style['preset'] == 'karaoke') else []
     for _ in range(12):
         font.setPixelSize(max(6, size))
-        layout, height = _layout_text(cue.text, font, box.width(), spacing, alignment, formats)
+        layout, height = _layout_text(cue.text, font, box.width(), spacing, alignment)
         if height <= box.height() or size <= 6:
             break
         size = max(6, int(size * 0.81))
