@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from bisect import bisect_right
+from collections.abc import Callable
+from dataclasses import dataclass
 from html import escape
 from math import ceil, floor, log10
 
@@ -142,15 +144,28 @@ class CueDelegate(QStyledItemDelegate):
         painter.restore()
 
 
+@dataclass
+class _CueTrim:
+    cue: Cue
+    edge: str
+    origin_x: float
+    start_ms: int
+    end_ms: int
+
+
 class Timeline(QWidget):
     seek_requested = Signal(int)
     zoom_changed = Signal(int)
+    cue_trim_requested = Signal(str, int, int)
+    cue_delete_requested = Signal(str)
     GUTTER = 94
     PAD = 10
+    RULER_HEIGHT = 26
     MIN_ZOOM = 0
     MAX_ZOOM = 60
     WHEEL_UNITS_PER_STEP = 120
     PIXEL_UNITS = 3
+    EDGE_TARGET_WIDTH = 7
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -162,14 +177,19 @@ class Timeline(QWidget):
         self.peaks: list[float] = []
         self.cues: list[Cue] = []
         self.selected_ids: set[str] = set()
+        self.snap_time: Callable[[int], int] = lambda timestamp: timestamp
+        self._trim: _CueTrim | None = None
+        self._hovered_cue: str | None = None
+        self._seeking = False
         self.mark_in: int | None = None
         self.mark_out: int | None = None
         self.palette = PALETTES["Dark"]
         self.setMinimumHeight(84)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName("Audio waveform and cue timeline")
-        self.setToolTip("Scroll to zoom. Click or drag to seek. Use Left and Right for precise movement.")
-        self.setCursor(Qt.CursorShape.SizeHorCursor)
+        self.setToolTip("Scroll to zoom. Drag a lyric edge to trim, or right-click a lyric to delete it. "
+                        "Click or drag the waveform to seek.")
+        self.setMouseTracking(True)
 
     def set_theme(self, palette: StudioPalette):
         self.palette = palette
@@ -185,6 +205,9 @@ class Timeline(QWidget):
         self.duration = max(0, duration)
         self.peaks = peaks
         self._wheel_units = 0
+        self._trim = None
+        self._hovered_cue = None
+        self._seeking = False
         self._fit_position()
         self.update()
 
@@ -206,7 +229,8 @@ class Timeline(QWidget):
         position = max(0, milliseconds)
         if position != self.position:
             self.position = position
-            self._fit_position()
+            if self._trim is None:
+                self._fit_position()
         self.update()
 
     def _fit_position(self):
@@ -227,15 +251,118 @@ class Timeline(QWidget):
         if self.duration and x >= self.GUTTER:
             self.seek_requested.emit(max(0, min(self.duration, self._ms(x))))
 
+    def _lyrics_top(self) -> int:
+        return max(self.RULER_HEIGHT + 24, self.height() - 37)
+
+    def _cue_rect(self, start_ms: int, end_ms: int) -> QRectF:
+        if end_ms <= self.view_start or start_ms >= self.view_start + self.span:
+            return QRectF()
+        start = max(self.GUTTER, self._x(start_ms))
+        end = min(self.width() - self.PAD, self._x(end_ms))
+        return QRectF(start + 2, self._lyrics_top() + 5, max(2.0, end - start - 4), 26)
+
+    def _cue_hit(self, point: QPointF) -> tuple[Cue | None, str | None]:
+        if not self.duration or not self.GUTTER <= point.x() <= self.width() - self.PAD:
+            return None, None
+        if not self._lyrics_top() + 5 <= point.y() <= self._lyrics_top() + 31:
+            return None, None
+        for cue in reversed(self.cues):
+            rect = self._cue_rect(cue.start_ms, cue.end_ms)
+            if not rect.contains(point):
+                continue
+            left = point.x() - rect.left() if cue.start_ms >= self.view_start else float("inf")
+            right = rect.right() - point.x() if cue.end_ms <= self.view_start + self.span else float("inf")
+            if min(left, right) <= min(self.EDGE_TARGET_WIDTH, rect.width() / 2):
+                return cue, "start" if left <= right else "end"
+            return cue, None
+        return None, None
+
+    def _update_hover(self, point: QPointF):
+        cue, edge = self._cue_hit(point)
+        self.setCursor(Qt.CursorShape.SizeHorCursor if edge else Qt.CursorShape.ArrowCursor)
+        cue_id = cue.id if cue else None
+        if self._hovered_cue != cue_id:
+            self._hovered_cue = cue_id
+            self.update()
+
+    def _update_trim(self, x: float):
+        trim = self._trim
+        if trim is None:
+            return
+        track_width = max(1, self.width() - self.GUTTER - self.PAD)
+        delta = round((x - trim.origin_x) * self.span / track_width)
+        if trim.edge == "start":
+            proposed = trim.cue.start_ms
+            if delta:
+                proposed = self.snap_time(proposed + delta)
+            trim.start_ms = max(0, min(proposed, trim.end_ms - 1, self.duration - 1))
+        else:
+            proposed = trim.cue.end_ms
+            if delta:
+                proposed = self.snap_time(proposed + delta)
+            trim.end_ms = max(trim.start_ms + 1, min(proposed, self.duration)) if delta else proposed
+        self.update()
+
     def mousePressEvent(self, event):
+        point = event.position()
+        cue, edge = self._cue_hit(point)
+        if event.button() == Qt.MouseButton.RightButton:
+            if cue is not None and self._trim is None:
+                self.cue_delete_requested.emit(cue.id)
+            event.accept()
+            return
         if event.button() == Qt.MouseButton.LeftButton:
-            self._seek(event.position().x())
+            self._seeking = cue is None or edge is None
+            if cue is not None and edge is not None:
+                self._trim = _CueTrim(cue, edge, point.x(), cue.start_ms, cue.end_ms)
+                self._hovered_cue = cue.id
+                self.setCursor(Qt.CursorShape.SizeHorCursor)
+                self.update()
+            else:
+                self._seek(point.x())
+            event.accept()
+            return
+        super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
-        if event.buttons() & Qt.MouseButton.LeftButton:
-            self._seek(event.position().x())
+        point = event.position()
+        dragging = bool(event.buttons() & Qt.MouseButton.LeftButton)
+        if self._trim is not None and dragging:
+            self._update_trim(point.x())
+        elif self._seeking and dragging:
+            self._seek(point.x())
+        else:
+            if self._trim is not None:
+                self._trim = None
+                self.update()
+            self._update_hover(point)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._seeking = False
+        if event.button() != Qt.MouseButton.LeftButton or self._trim is None:
+            super().mouseReleaseEvent(event)
+            return
+        self._update_trim(event.position().x())
+        trim = self._trim
+        self._trim = None
+        if (trim.start_ms, trim.end_ms) != (trim.cue.start_ms, trim.cue.end_ms):
+            self.cue_trim_requested.emit(trim.cue.id, trim.start_ms, trim.end_ms)
+        self._update_hover(event.position())
+        self.update()
+        event.accept()
+
+    def leaveEvent(self, event):
+        if self._trim is None:
+            self._hovered_cue = None
+            self.unsetCursor()
+            self.update()
+        super().leaveEvent(event)
 
     def wheelEvent(self, event):
+        if self._trim is not None:
+            event.accept()
+            return
         if event.phase() in (Qt.ScrollPhase.ScrollBegin, Qt.ScrollPhase.ScrollEnd):
             self._wheel_units = 0
         x = event.position().x()
@@ -255,7 +382,11 @@ class Timeline(QWidget):
             self.set_zoom(self.zoom + steps, anchor=(x - self.GUTTER) / track_width)
 
     def keyPressEvent(self, event):
-        if event.key() in (Qt.Key.Key_Left, Qt.Key.Key_Right):
+        if event.key() == Qt.Key.Key_Escape and self._trim is not None:
+            self._trim = None
+            self.update()
+            event.accept()
+        elif event.key() in (Qt.Key.Key_Left, Qt.Key.Key_Right):
             direction = -1 if event.key() == Qt.Key.Key_Left else 1
             step = 1000 if event.modifiers() & Qt.KeyboardModifier.ShiftModifier else 10
             self.seek_requested.emit(max(0, min(self.duration, self.position + direction * step)))
@@ -268,8 +399,8 @@ class Timeline(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.fillRect(self.rect(), QColor(palette.track))
-        ruler_height = 26
-        lyrics_top = max(ruler_height + 24, self.height() - 37)
+        ruler_height = self.RULER_HEIGHT
+        lyrics_top = self._lyrics_top()
         middle = (ruler_height + lyrics_top) / 2
         width = self.width() - self.GUTTER - self.PAD
         painter.fillRect(QRectF(0, 0, self.GUTTER, self.height()), QColor(palette.panel))
@@ -294,7 +425,7 @@ class Timeline(QWidget):
         elif self.duration:
             painter.setPen(QColor(palette.muted))
             painter.drawText(self.GUTTER + 12, round(middle - 9), "Waveform loading")
-        self._paint_cues(painter, lyrics_top)
+        self._paint_cues(painter)
         if self.duration:
             x = self._x(self.position)
             painter.setPen(QPen(QColor(palette.accent), 2))
@@ -332,16 +463,16 @@ class Timeline(QWidget):
             height = max(1.0, min(1.0, value) * amplitude)
             painter.drawLine(QPointF(x, middle - height), QPointF(x, middle + height))
 
-    def _paint_cues(self, painter: QPainter, top: float):
+    def _paint_cues(self, painter: QPainter):
         for cue in self.cues:
-            if cue.end_ms <= self.view_start:
-                continue
             if cue.start_ms >= self.view_start + self.span:
                 break
-            start = max(self.GUTTER, self._x(cue.start_ms))
-            end = min(self.width() - self.PAD, self._x(cue.end_ms))
-            rect = QRectF(start + 2, top + 5, max(2.0, end - start - 4), 26)
-            active = cue.start_ms <= self.position < cue.end_ms
+            trim = self._trim if self._trim is not None and self._trim.cue.id == cue.id else None
+            start_ms, end_ms = (trim.start_ms, trim.end_ms) if trim else (cue.start_ms, cue.end_ms)
+            rect = self._cue_rect(start_ms, end_ms)
+            if rect.isEmpty():
+                continue
+            active = start_ms <= self.position < end_ms
             color = self.palette.accent if active else self.palette.selected if cue.id in self.selected_ids else self.palette.active
             painter.setPen(QPen(QColor(self.palette.accent if active else self.palette.rule), 1))
             painter.setBrush(QColor(color))
@@ -351,6 +482,14 @@ class Timeline(QWidget):
                 available = max(1, int(rect.width()) - 11)
                 label = painter.fontMetrics().elidedText(cue.text.replace("\n", " "), Qt.TextElideMode.ElideRight, available)
                 painter.drawText(rect.adjusted(6, 0, -5, 0), Qt.AlignmentFlag.AlignVCenter, label)
+            if rect.width() >= 14 and (trim is not None or self._hovered_cue == cue.id):
+                painter.setPen(QPen(QColor(self.palette.accent_ink if active else self.palette.accent), 2))
+                if start_ms >= self.view_start:
+                    x = rect.left() + 4
+                    painter.drawLine(QPointF(x, rect.top() + 8), QPointF(x, rect.bottom() - 8))
+                if end_ms <= self.view_start + self.span:
+                    x = rect.right() - 4
+                    painter.drawLine(QPointF(x, rect.top() + 8), QPointF(x, rect.bottom() - 8))
 
 
 class Preview(QWidget):

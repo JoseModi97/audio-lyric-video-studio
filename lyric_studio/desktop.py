@@ -168,8 +168,10 @@ class StudioWindow(QMainWindow):
         self._action(file, "&Export…", self.export, "Ctrl+E", project=True)
 
         edit = self.menuBar().addMenu("&Edit")
-        self._action(edit, "&Undo cue edit", self.undo, "Ctrl+Alt+Z", project=True)
-        self._action(edit, "&Redo cue edit", self.redo, "Ctrl+Alt+Y", project=True)
+        self.undo_action = self._action(edit, "&Undo cue edit", self.undo)
+        self.undo_action.setShortcuts([QKeySequence(key) for key in ("Ctrl+Z", "Ctrl+Alt+Z")])
+        self.redo_action = self._action(edit, "&Redo cue edit", self.redo)
+        self.redo_action.setShortcuts([QKeySequence(key) for key in ("Ctrl+Y", "Ctrl+Shift+Z", "Ctrl+Alt+Y")])
         edit.addSeparator()
         self._action(edit, "&Insert cue at playhead", self.insert_cue, "Ctrl+I", project=True)
         self._action(edit, "Capture &detected words at playhead", self.capture_lyric, "Ctrl+Alt+I", project=True)
@@ -436,6 +438,13 @@ class StudioWindow(QMainWindow):
 
     def _timeline_panel(self):
         panel, layout, heading = self._panel("Timeline")
+        self.undo_button = button("Undo", self.undo)
+        self.undo_button.setToolTip("Undo the last caption edit (Ctrl+Z).")
+        heading.addWidget(self.undo_button)
+        self.redo_button = button("Redo", self.redo)
+        self.redo_button.setToolTip("Redo the last caption edit (Ctrl+Y).")
+        heading.addWidget(self.redo_button)
+        heading.addSpacing(13)
         self.time_display = label("00:00:00.000  /  00:00:00.000", "timeDisplay")
         self.time_display.setAccessibleName("Playhead time and media duration")
         heading.addWidget(self.time_display)
@@ -451,6 +460,9 @@ class StudioWindow(QMainWindow):
         heading.addWidget(self.zoom)
         self.timeline = Timeline()
         self.timeline.seek_requested.connect(self.seek)
+        self.timeline.cue_trim_requested.connect(self._trim_timeline_cue)
+        self.timeline.cue_delete_requested.connect(self._delete_timeline_cue)
+        self.timeline.snap_time = self._snap
         self.zoom.valueChanged.connect(self.timeline.set_zoom)
         self.timeline.zoom_changed.connect(self.zoom.setValue)
         layout.addWidget(self.timeline)
@@ -575,6 +587,7 @@ class StudioWindow(QMainWindow):
             self.statusBar().showMessage("Local processing")
         for item in self._project_actions:
             item.setEnabled(opened)
+        self._update_cue_history()
 
     def _recent_details(self):
         value = self.settings.value("recentProjectDetails", {})
@@ -1012,6 +1025,7 @@ class StudioWindow(QMainWindow):
         cues[row] = updated
         self.project.replace_cues(cues, record=not self._editing)
         self._editing = True
+        self._update_cue_history()
         self._show_sources(updated)
         self.model.update_cue(row, updated)
         self.timeline.cues = self.model.cues
@@ -1032,6 +1046,7 @@ class StudioWindow(QMainWindow):
             row = next((i for i, cue in enumerate(self.model.cues) if cue.id == current_id), -1)
             self._select_row(row)
         self._selection_changed()
+        self._update_cue_history()
         self.cue_count.setText(f"{len(self.model.cues)} {'cue' if len(self.model.cues) == 1 else 'cues'}")
         active = self.model.set_position(self.position)
         self.active_text.setText(self.model.cues[active].text.replace("\n", " ") if active >= 0 else "")
@@ -1053,6 +1068,13 @@ class StudioWindow(QMainWindow):
     def _with_timing(self, cue: Cue, start: int, end: int) -> Cue:
         start = max(0, start)
         return replace(cue, start_ms=start, end_ms=max(start + 1, end))
+
+    def _trim_timeline_cue(self, cue_id: str, start: int, end: int):
+        cue = next((item for item in self.model.cues if item.id == cue_id), None)
+        if cue is not None:
+            trimmed = self._with_timing(cue, start, end)
+            if trimmed != cue:
+                self._replace_cue(trimmed)
 
     def capture_bound(self, end: bool):
         cue = self._current_cue()
@@ -1153,7 +1175,14 @@ class StudioWindow(QMainWindow):
             self._set_cues([*self.model.cues, dupe], dupe.id)
 
     def delete_cues(self):
-        rows = self._selected_rows()
+        self._delete_cue_rows(self._selected_rows())
+
+    def _delete_timeline_cue(self, cue_id: str):
+        row = next((index for index, cue in enumerate(self.model.cues) if cue.id == cue_id), None)
+        if row is not None:
+            self._delete_cue_rows([row])
+
+    def _delete_cue_rows(self, rows: list[int]):
         if rows:
             ids = {self.model.cues[row].id for row in rows}
             available = [cue for cue in self.model.cues if cue.id not in ids]
@@ -1234,6 +1263,14 @@ class StudioWindow(QMainWindow):
             else:
                 self._select_row(row)
                 self.seek(self.model.cues[row].start_ms)
+
+    def _update_cue_history(self):
+        can_undo = self.project is not None and self.project.can_undo
+        can_redo = self.project is not None and self.project.can_redo
+        self.undo_action.setEnabled(can_undo)
+        self.undo_button.setEnabled(can_undo)
+        self.redo_action.setEnabled(can_redo)
+        self.redo_button.setEnabled(can_redo)
 
     def undo(self):
         if self.project and self.project.undo():

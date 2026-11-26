@@ -218,6 +218,14 @@ class Project:
             merged.append(match)
         self.replace_cues(merged)
 
+    @property
+    def can_undo(self) -> bool:
+        return bool(self._undo)
+
+    @property
+    def can_redo(self) -> bool:
+        return bool(self._redo)
+
     def undo(self) -> bool:
         if not self._undo:
             return False

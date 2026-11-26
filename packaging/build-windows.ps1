@@ -4,9 +4,10 @@ param(
     [Parameter(Mandatory)] [string] $Python,
     [Parameter(Mandatory)] [string] $WixDll,
     [Parameter(Mandatory)] [string] $WixUiDll,
+    [Parameter(Mandatory)] [string] $Iscc,
     [Parameter(Mandatory)] [string] $FfmpegDirectory,
     [Parameter(Mandatory)] [string] $ModelDirectory,
-    [ValidatePattern('^\d+\.\d+\.\d+$')] [string] $ProductVersion = '0.1.3',
+    [ValidatePattern('^\d+\.\d+\.\d+$')] [string] $ProductVersion = '0.1.4',
     [string] $OutputDirectory
 )
 
@@ -72,10 +73,4 @@ Invoke-BuildTool 'dotnet' @(
     '-pdbtype', 'none', '-out', $candidate, (Join-Path $PSScriptRoot 'installer.wxs')
 )
 Write-Host "Frozen application: $bundle"
-$installer = Join-Path $release.FullName $fileName
-$pendingInstaller = "$installer.part"
-Copy-Item -LiteralPath $candidate -Destination $pendingInstaller
-$hash = (Get-FileHash -LiteralPath $pendingInstaller -Algorithm SHA256).Hash.ToLowerInvariant()
-Move-Item -LiteralPath $pendingInstaller -Destination $installer -Force
-"$hash  $fileName" | Set-Content -LiteralPath "$installer.sha256" -Encoding ascii
-Write-Host "Windows installer: $installer"
+& (Join-Path $PSScriptRoot 'build-setup.ps1') -Iscc $Iscc -Msi $candidate -OutputDirectory $release.FullName
