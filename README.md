@@ -12,6 +12,16 @@ Build timed subtitles and lyric videos on Windows. The core workflow uses local 
 
 The editor works with local files. Keep local copies of your audio, lyrics, and artwork and use media you have rights to process. After Effects is needed to open a package in After Effects. Creating the package works directly in Studio.
 
+## Word captions and markers
+
+Select **Word captions** in the preview to display one word at a time and export word-level subtitles or video. Studio uses the current caption wording, including aligned reference lyrics and your edits. It removes punctuation for the word display and uses the detected onset whenever it can match the word. Timing is estimated within the line for words without a match. You can switch back to **Line captions** to see full lines.
+
+Open the **Word Markers** workspace to see the waveform and marker list together. Click a marker on the waveform or select it in the list to edit its start time and word. Use **Add at playhead** to place a new marker and **Reset from captions** to regenerate the track. Saved edits are used for word captions and marker export.
+
+Choose **Export audio and lyrics** in **Word Markers**, or select **Audio with Word Markers** in the Export dialog. Studio creates a folder with `audio.wav` and `lyrics.txt`. The WAV contains one embedded After Effects marker at the start of each exported word. The TXT has the same words in marker order.
+
+In After Effects, enable **Create Layer Markers From Footage XMP Metadata** in Preferences and add `audio.wav` at the start of the composition. In TypeMonkey, paste the contents of `lyrics.txt`, enable **Marker Synch**, and select the WAV layer as the marker guide. Keep the pasted words in order so they stay paired with the markers.
+
 Studio uses its own **Dark** theme by default. Switch to **Light** on Home, under **View → Theme**, or in **Preferences**. Studio saves your choice independently of Windows.
 
 ## Models and hardware

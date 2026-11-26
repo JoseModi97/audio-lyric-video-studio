@@ -1,0 +1,326 @@
+"""Workspace for the spoken words and their marker times."""
+
+from collections.abc import Callable
+from dataclasses import replace
+from decimal import Decimal, InvalidOperation
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QAbstractItemView, QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel,
+    QLineEdit, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+)
+
+from .project import HISTORY_LIMIT, Cue, _parse_time, format_time
+from .word_markers import normalize_word_markers
+
+
+def _marker_start(text: str) -> int:
+    text = text.strip()
+    if ':' in text:
+        return _parse_time(text)
+    try:
+        seconds = Decimal(text)
+    except InvalidOperation:
+        raise ValueError('Enter a time as HH:MM:SS.mmm or in seconds.') from None
+    if not seconds.is_finite() or not 0 <= seconds < 1_000_000_000:
+        raise ValueError('Enter a valid nonnegative time.')
+    milliseconds = seconds * 1000
+    if milliseconds != milliseconds.to_integral_value():
+        raise ValueError('Use at most three decimal places for seconds.')
+    return int(milliseconds)
+
+
+def _button(title: str, callback: Callable[[], None], *, primary=False) -> QPushButton:
+    button = QPushButton(title)
+    if primary:
+        button.setObjectName('primary')
+    button.clicked.connect(callback)
+    return button
+
+
+def _section(title: str) -> tuple[QFrame, QVBoxLayout, QHBoxLayout]:
+    section = QFrame(objectName='section')
+    layout = QVBoxLayout(section)
+    layout.setContentsMargins(15, 11, 15, 12)
+    layout.setSpacing(9)
+    heading = QHBoxLayout()
+    heading.addWidget(QLabel(title, objectName='sectionTitle'), 1)
+    layout.addLayout(heading)
+    return section, layout, heading
+
+
+class WordMarkerEditor(QWidget):
+    """Edit a draft marker in the inspector and commit it to the track."""
+
+    markersChanged = Signal(object)
+    selectionChanged = Signal(object)
+
+    def __init__(
+        self,
+        playhead: Callable[[], int],
+        seek: Callable[[int], None],
+        play_pause: Callable[[], None],
+        export: Callable[[], None],
+        parent=None,
+    ):
+        super().__init__(parent)
+        self._generated: list[Cue] = []
+        self._duration_ms = 0
+        self._playhead = playhead
+        self._seek = seek
+        self._track: list[Cue] = []
+        self._custom: list[Cue] | None = None
+        self._undo: list[list[Cue] | None] = []
+        self._redo: list[list[Cue] | None] = []
+        self._adding = False
+        self.timeline_widget: QWidget | None = None
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(15)
+        timeline, self.timeline_layout, timeline_header = _section('Audio timeline')
+        self.playhead_label = QLabel(objectName='timeDisplay')
+        self.playhead_label.setAccessibleName('Current playhead time')
+        timeline_header.addWidget(self.playhead_label)
+        self.play_button = _button('Play', play_pause, primary=True)
+        timeline_header.addWidget(self.play_button)
+        layout.addWidget(timeline)
+
+        content = QHBoxLayout()
+        content.setSpacing(15)
+        markers, marker_layout, marker_header = _section('Word markers')
+        self.count = QLabel(objectName='muted')
+        marker_header.addWidget(self.count)
+        self.table = QTableWidget(0, 2, markers)
+        self.table.setObjectName('cueTable')
+        self.table.setAccessibleName('Word markers')
+        self.table.setHorizontalHeaderLabels(['Start', 'Word'])
+        self.table.verticalHeader().setVisible(False)
+        table_header = self.table.horizontalHeader()
+        table_header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        table_header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        table_header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setShowGrid(False)
+        self.table.currentCellChanged.connect(self._selection_changed)
+        self.table.cellDoubleClicked.connect(lambda row, column: self._jump())
+        marker_layout.addWidget(self.table, 1)
+        list_actions = QHBoxLayout()
+        self.add_button = _button('Add at playhead', self._begin_add)
+        list_actions.addWidget(self.add_button)
+        self.undo_button = _button('Undo', self.undo)
+        self.redo_button = _button('Redo', self.redo)
+        list_actions.addWidget(self.undo_button)
+        list_actions.addWidget(self.redo_button)
+        list_actions.addStretch(1)
+        self.reset_button = _button('Reset from captions', self._reset)
+        list_actions.addWidget(self.reset_button)
+        marker_layout.addLayout(list_actions)
+        content.addWidget(markers, 1)
+
+        inspector, inspector_layout, _ = _section('Edit marker')
+        inspector.setMaximumWidth(370)
+        fields = QFormLayout()
+        self.time_edit = QLineEdit()
+        self.time_edit.setToolTip('Enter HH:MM:SS.mmm or seconds.')
+        self.word_edit = QLineEdit()
+        fields.addRow('Start time', self.time_edit)
+        fields.addRow('Word', self.word_edit)
+        inspector_layout.addLayout(fields)
+        seek_actions = QHBoxLayout()
+        self.jump_button = _button('Jump to marker', self._jump)
+        seek_actions.addWidget(self.jump_button)
+        self.set_time_button = _button('Use playhead time', self._set_time)
+        seek_actions.addWidget(self.set_time_button)
+        inspector_layout.addLayout(seek_actions)
+        edit_actions = QHBoxLayout()
+        self.delete_button = _button('Delete', self._delete)
+        edit_actions.addWidget(self.delete_button)
+        edit_actions.addStretch(1)
+        self.cancel_button = _button('Cancel', self._selection_changed)
+        edit_actions.addWidget(self.cancel_button)
+        self.save_button = _button('Save marker', self._save, primary=True)
+        edit_actions.addWidget(self.save_button)
+        inspector_layout.addLayout(edit_actions)
+        self.error = QLabel()
+        self.error.setWordWrap(True)
+        self.error.hide()
+        inspector_layout.addWidget(self.error)
+        inspector_layout.addStretch(1)
+        inspector_layout.addWidget(_button('Export audio and lyrics…', export))
+        content.addWidget(inspector)
+        layout.addLayout(content, 1)
+
+        for field in (self.time_edit, self.word_edit):
+            field.returnPressed.connect(self._save)
+            field.textChanged.connect(self._clear_error)
+        self._show_track(None)
+        self.set_position(playhead())
+
+    def set_timeline_widget(self, widget: QWidget):
+        if self.timeline_widget is not None:
+            self.timeline_layout.removeWidget(self.timeline_widget)
+            self.timeline_widget.setParent(None)
+        self.timeline_widget = widget
+        self.timeline_layout.addWidget(widget)
+
+    def set_position(self, milliseconds: int):
+        self.playhead_label.setText(format_time(milliseconds, '.'))
+
+    def set_playing(self, playing: bool):
+        self.play_button.setText('Pause' if playing else 'Play')
+
+    def set_duration(self, duration_ms: int):
+        self._duration_ms = duration_ms
+
+    def set_track(self, generated: list[Cue], custom: list[Cue] | None, duration_ms: int):
+        self._generated = list(generated)
+        self.set_duration(duration_ms)
+        visible = self._generated if custom is None else custom
+        if self._custom == custom and self._track == visible:
+            return
+        current = self._selected_marker()
+        self._show_track(custom, current.id if current else None)
+
+    def select_marker(self, marker_id: str):
+        row = next((i for i, marker in enumerate(self._track) if marker.id == marker_id), None)
+        if row is not None:
+            self.table.setCurrentCell(row, 0)
+            self.table.scrollToItem(self.table.item(row, 0))
+
+    def _show_track(self, custom: list[Cue] | None, selected_id: str | None = None):
+        self._custom = list(custom) if custom is not None else None
+        self._track = list(self._generated if custom is None else custom)
+        self.count.setText(f'{len(self._track)} {"word" if len(self._track) == 1 else "words"}')
+        self.reset_button.setEnabled(custom is not None)
+        self.table.blockSignals(True)
+        self.table.clearContents()
+        self.table.setRowCount(len(self._track))
+        for row, marker in enumerate(self._track):
+            self.table.setItem(row, 0, QTableWidgetItem(format_time(marker.start_ms, '.')))
+            self.table.setItem(row, 1, QTableWidgetItem(marker.text))
+        row = next((i for i, marker in enumerate(self._track) if marker.id == selected_id), 0)
+        self.table.setCurrentCell(row, 0) if self._track else self.table.setCurrentCell(-1, -1)
+        self.table.blockSignals(False)
+        self._update_history()
+        self._selection_changed()
+
+    def _update_history(self):
+        self.undo_button.setEnabled(bool(self._undo))
+        self.redo_button.setEnabled(bool(self._redo))
+
+    def clear_history(self):
+        self._undo.clear()
+        self._redo.clear()
+        self._update_history()
+
+    def undo(self):
+        if self._undo:
+            self._redo.append(self._custom)
+            self._apply_history(self._undo.pop())
+
+    def redo(self):
+        if self._redo:
+            self._undo.append(self._custom)
+            self._apply_history(self._redo.pop())
+
+    def _apply_history(self, custom: list[Cue] | None):
+        marker = self._selected_marker()
+        self._show_track(custom, marker.id if marker else None)
+        self.markersChanged.emit(custom)
+
+    def _replace_track(self, custom: list[Cue] | None, selected_id: str | None = None):
+        if custom == self._custom:
+            return
+        self._undo.append(self._custom)
+        del self._undo[:-HISTORY_LIMIT]
+        self._redo.clear()
+        self._show_track(custom, selected_id)
+        self.markersChanged.emit(custom)
+
+    def _selected_marker(self) -> Cue | None:
+        row = self.table.currentRow()
+        return self._track[row] if 0 <= row < len(self._track) else None
+
+    def _selection_changed(self, *_):
+        self._adding = False
+        marker = self._selected_marker()
+        self.time_edit.setText(format_time(marker.start_ms, '.') if marker else '')
+        self.word_edit.setText(marker.text if marker else '')
+        self._update_actions()
+        self._clear_error()
+        self.selectionChanged.emit(marker.id if marker else None)
+
+    def _update_actions(self):
+        selected = self._selected_marker() is not None and not self._adding
+        for control in (self.jump_button, self.delete_button):
+            control.setEnabled(selected)
+        for control in (self.time_edit, self.word_edit, self.set_time_button, self.save_button):
+            control.setEnabled(selected or self._adding)
+        self.cancel_button.setVisible(self._adding)
+        self.save_button.setText('Add marker' if self._adding else 'Save marker')
+
+    def _clear_error(self, *_):
+        self.error.hide()
+
+    def _playhead_start(self) -> int:
+        start = max(0, self._playhead())
+        return min(start, self._duration_ms - 1) if self._duration_ms > 0 else start
+
+    def _begin_add(self):
+        self.table.setCurrentCell(-1, -1)
+        self._adding = True
+        self._set_time()
+        self.word_edit.clear()
+        self._update_actions()
+        self.word_edit.setFocus()
+
+    def _set_time(self):
+        self.time_edit.setText(format_time(self._playhead_start(), '.'))
+
+    def _jump(self):
+        if marker := self._selected_marker():
+            self._seek(marker.start_ms)
+
+    def _commit(self, markers: list[Cue], selected_id: str | None = None):
+        try:
+            edited = normalize_word_markers(markers, duration_ms=self._duration_ms)
+        except ValueError as error:
+            self.error.setText(str(error))
+            self.error.show()
+            return
+        self._replace_track(edited, selected_id)
+
+    def _save(self):
+        if not self.save_button.isEnabled():
+            return
+        try:
+            start = _marker_start(self.time_edit.text())
+        except ValueError as error:
+            self.error.setText(str(error))
+            self.error.show()
+            return
+        text = self.word_edit.text()
+        if self._adding:
+            marker = Cue(start, start + 200, text, alignment_status='manual')
+            self._commit([*self._track, marker], marker.id)
+        elif previous := self._selected_marker():
+            if start == previous.start_ms and text == previous.text:
+                return
+            marker = replace(
+                previous, start_ms=start, end_ms=start + previous.end_ms - previous.start_ms,
+                text=text, alignment_status='manual',
+            )
+            self._commit([marker if other.id == marker.id else other for other in self._track], marker.id)
+
+    def _delete(self):
+        if marker := self._selected_marker():
+            index = self.table.currentRow()
+            remaining = [other for other in self._track if other.id != marker.id]
+            selected_id = remaining[min(index, len(remaining) - 1)].id if remaining else None
+            self._commit(remaining, selected_id)
+
+    def _reset(self):
+        self._replace_track(None)

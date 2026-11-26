@@ -159,6 +159,7 @@ class Timeline(QWidget):
     cue_trim_requested = Signal(str, int, int)
     cue_delete_requested = Signal(str)
     GUTTER = 94
+    TRACK_TITLE = "Lyrics"
     PAD = 10
     RULER_HEIGHT = 26
     MIN_ZOOM = 0
@@ -406,7 +407,7 @@ class Timeline(QWidget):
         painter.fillRect(QRectF(0, 0, self.GUTTER, self.height()), QColor(palette.panel))
         painter.fillRect(QRectF(self.GUTTER, lyrics_top, width, self.height() - lyrics_top), QColor(palette.field))
         painter.setPen(QColor(palette.muted))
-        for name, top, bottom in (("Audio", ruler_height, lyrics_top), ("Lyrics", lyrics_top, self.height())):
+        for name, top, bottom in (("Audio", ruler_height, lyrics_top), (self.TRACK_TITLE, lyrics_top, self.height())):
             painter.drawText(QRectF(11, top, self.GUTTER - 16, bottom - top), Qt.AlignmentFlag.AlignVCenter, name)
         painter.setPen(QPen(QColor(palette.rule), 1))
         for y in (ruler_height, lyrics_top, self.height() - 1):
@@ -490,6 +491,62 @@ class Timeline(QWidget):
                 if end_ms <= self.view_start + self.span:
                     x = rect.right() - 4
                     painter.drawLine(QPointF(x, rect.top() + 8), QPointF(x, rect.bottom() - 8))
+
+
+class MarkerTimeline(Timeline):
+    marker_selected = Signal(str)
+    TRACK_TITLE = "Markers"
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumHeight(145)
+        self.setAccessibleName("Audio waveform and word markers")
+        self.setToolTip("Scroll to zoom. Click a marker to select it or click the waveform to seek.")
+
+    def _cue_hit(self, point: QPointF) -> tuple[Cue | None, str | None]:
+        if not (self.duration and self.GUTTER <= point.x() <= self.width() - self.PAD
+                and point.y() >= self._lyrics_top()):
+            return None, None
+        timestamp = self._ms(point.x())
+        marker = min(self.cues, key=lambda cue: abs(cue.start_ms - timestamp), default=None)
+        if marker and abs(self._x(marker.start_ms) - point.x()) <= 8:
+            return marker, None
+        return None, None
+
+    def mousePressEvent(self, event):
+        marker, _ = self._cue_hit(event.position())
+        if marker and event.button() == Qt.MouseButton.LeftButton:
+            self.marker_selected.emit(marker.id)
+            self.seek_requested.emit(marker.start_ms)
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+    def select_marker(self, marker_id: str | None):
+        self.selected_ids = {marker_id} if marker_id is not None else set()
+        self.update()
+
+    def _paint_cues(self, painter: QPainter):
+        top = self._lyrics_top()
+        for index, marker in enumerate(self.cues):
+            if marker.start_ms < self.view_start:
+                continue
+            if marker.start_ms >= self.view_start + self.span:
+                break
+            x = self._x(marker.start_ms)
+            selected = marker.id in self.selected_ids or marker.id == self._hovered_cue
+            color = QColor(self.palette.accent if selected else self.palette.waveform)
+            painter.setPen(QPen(color, 2 if selected else 1))
+            painter.drawLine(QPointF(x, top + 7), QPointF(x, top + 29))
+            painter.setBrush(color)
+            painter.drawPolygon(QPolygonF([QPointF(x, top + 4), QPointF(x + 4, top + 8),
+                                           QPointF(x, top + 12), QPointF(x - 4, top + 8)]))
+            following = self._x(self.cues[index + 1].start_ms) if index + 1 < len(self.cues) else self.width()
+            width = min(following, self.width() - self.PAD) - x - 12
+            if width >= 22:
+                painter.setPen(QColor(self.palette.ink if selected else self.palette.muted))
+                text = painter.fontMetrics().elidedText(marker.text, Qt.TextElideMode.ElideRight, int(width))
+                painter.drawText(QPointF(x + 8, top + 25), text)
 
 
 class Preview(QWidget):

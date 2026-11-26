@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .exports import DIRECTORY_FORMATS, SUBTITLES
 from .visuals import artwork_theme, load_artwork
 
 
@@ -50,6 +51,7 @@ FORMATS = (
     ("Transparent overlay · MOV", "mov-alpha", ".mov"),
     ("PNG image sequence", "png-sequence", ""),
     ("After Effects package", "ae", ""),
+    ("Audio with Word Markers", "typemonkey", ""),
 )
 
 
@@ -301,7 +303,7 @@ class ExportDialog(FormDialog):
         # Project names can come from an imported file and are never destinations.
         self.name = ''.join('_' if character in '<>:"/\\|?*' or ord(character) < 32 else character
                             for character in name).strip(' .') or 'lyrics'
-        form = self.form()
+        self.export_form = form = self.form()
         self.format = choices(((title, key) for title, key, suffix in FORMATS), previous.get("format", "srt"))
         self.canvas = choices(
             (("16:9 1080p", (1920, 1080)), ("16:9 4K", (3840, 2160)), ("9:16 1080p", (1080, 1920)), ("9:16 4K", (2160, 3840)), ("1:1", (1080, 1080)), ("Custom", None)),
@@ -320,6 +322,9 @@ class ExportDialog(FormDialog):
         self.include_alpha.setChecked(bool(previous.get("include_alpha", False)))
         self.metadata = QCheckBox("Include an alignment metadata companion")
         self.metadata.setChecked(bool(previous.get("metadata", False)))
+        self.marker_help = QLabel("Exports audio.wav with one marker per word and lyrics.txt in the same order.")
+        self.marker_help.setObjectName("muted")
+        self.marker_help.setWordWrap(True)
         self.output = QLineEdit()
         browse = QPushButton("Browse…")
         browse.clicked.connect(self._browse)
@@ -327,6 +332,7 @@ class ExportDialog(FormDialog):
         output_row.addWidget(self.output, 1)
         output_row.addWidget(browse)
         form.addRow("Format", self.format)
+        form.addRow(self.marker_help)
         form.addRow("Canvas", self.canvas)
         form.addRow("Width", self.width)
         form.addRow("Height", self.height)
@@ -346,6 +352,10 @@ class ExportDialog(FormDialog):
     def selected(self):
         return next(item for item in FORMATS if item[1] == self.format.currentData())
 
+    @property
+    def is_directory_export(self):
+        return self.selected[1] in DIRECTORY_FORMATS
+
     def _apply_canvas(self, index):
         canvas = self.canvas.currentData()
         if canvas:
@@ -354,8 +364,12 @@ class ExportDialog(FormDialog):
 
     def _apply_format(self, index=None):
         _, key, suffix = self.selected
-        uses_video = key not in ("srt", "vtt", "txt", "csv")
+        is_markers = key == "typemonkey"
+        uses_video = key not in SUBTITLES and not is_markers
         uses_audio = key in ("h264", "h265", "black", "prores")
+        self.export_form.setRowVisible(self.marker_help, is_markers)
+        for control in (self.canvas, self.width, self.height, self.fps, self.encoder, self.audio_codec, self.audio_bitrate):
+            self.export_form.setRowVisible(control, not is_markers)
         for widget in (self.canvas, self.width, self.height, self.fps):
             widget.setEnabled(uses_video)
         for widget in (self.audio_codec, self.audio_bitrate):
@@ -370,15 +384,16 @@ class ExportDialog(FormDialog):
             self.audio_codec.addItem("AAC", "aac")
             self.audio_codec.addItem("PCM" if key == "prores" else "ALAC", "pcm_s16le" if key == "prores" else "alac")
         self.audio_codec.setCurrentIndex(max(0, self.audio_codec.findData(selected_codec)))
-        if key in ("ae", "png-sequence"):
-            filename = f"{self.name}-{'after-effects' if key == 'ae' else 'frames'}"
+        if self.is_directory_export:
+            folder = {"ae": "after-effects", "png-sequence": "frames", "typemonkey": "word-markers"}[key]
+            filename = f"{self.name}-{folder}"
         else:
             filename = f"{self.name}{suffix}"
         self.output.setText(str(self.exports_dir / filename))
 
     def _browse(self):
         title, key, suffix = self.selected
-        if key in ("ae", "png-sequence"):
+        if self.is_directory_export:
             parent = QFileDialog.getExistingDirectory(self, "Choose a parent directory", str(self.exports_dir))
             if parent:
                 self.output.setText(str(Path(parent) / Path(self.output.text()).name))

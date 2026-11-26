@@ -82,7 +82,7 @@ def _export(args) -> None:
     from .project import load_project
 
     application = None
-    if args.format not in SUBTITLES | {'black'}:
+    if args.format not in SUBTITLES | {'black', 'typemonkey'}:
         if os.name != 'nt':
             os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
         elif os.environ.get('QT_QPA_PLATFORM') == 'offscreen' and (windows := os.environ.get('SystemRoot')):

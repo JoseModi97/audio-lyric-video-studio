@@ -7,7 +7,7 @@ param(
     [Parameter(Mandatory)] [string] $Iscc,
     [Parameter(Mandatory)] [string] $FfmpegDirectory,
     [Parameter(Mandatory)] [string] $ModelDirectory,
-    [ValidatePattern('^\d+\.\d+\.\d+$')] [string] $ProductVersion = '0.1.5',
+    [ValidatePattern('^\d+\.\d+\.\d+$')] [string] $ProductVersion = '0.1.7',
     [string] $OutputDirectory
 )
 

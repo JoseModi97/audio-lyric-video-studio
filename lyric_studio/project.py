@@ -18,6 +18,7 @@ import uuid
 
 PROJECT_NAME = 'project.lyric.json'
 PROJECT_VERSION = 1
+MARKER_PROJECT_VERSION = 2
 HISTORY_LIMIT = 30
 TIMING_LINE = re.compile(r'^\s*(\S+)\s*-->\s*(\S+)(?:\s+.*)?$')
 CLOCK = re.compile(r'(?:(\d+):)?([0-5]?\d):([0-5]\d)[,.](\d{3})')
@@ -141,6 +142,7 @@ class Project:
     export: dict = field(default_factory=dict)
     reference_text: str = ''
     cache_references: dict = field(default_factory=dict)
+    word_markers: list[Cue] | None = None
     _undo: list[list[Cue]] = field(default_factory=list, repr=False)
     _redo: list[list[Cue]] = field(default_factory=list, repr=False)
     _file: Path | None = field(default=None, repr=False)
@@ -162,7 +164,8 @@ class Project:
         self.cache_dir.mkdir(exist_ok=True)
         self.exports_dir.mkdir(exist_ok=True)
         state = {
-            'version': PROJECT_VERSION,
+            # Older Studio builds must not silently drop edited word markers on save.
+            'version': MARKER_PROJECT_VERSION if self.word_markers is not None else PROJECT_VERSION,
             'name': self.name,
             'media_path': str(self.media_path),
             'media_hash': self.media_hash,
@@ -174,6 +177,8 @@ class Project:
             'undo': [[asdict(cue) for cue in state] for state in self._undo],
             'redo': [[asdict(cue) for cue in state] for state in self._redo],
         }
+        if self.word_markers is not None:
+            state['word_markers'] = [asdict(marker) for marker in self.word_markers]
         contents = json.dumps(state, ensure_ascii=False, indent=2, allow_nan=False) + '\n'
         with _save_lock(self.root):
             current = media_digest(self.file) if self.file.is_file() else None
@@ -259,7 +264,7 @@ def load_project(file: Path) -> Project:
     file = local_path(file).resolve(strict=True)
     raw = file.read_bytes()
     data = json.loads(raw.decode('utf-8-sig'))
-    if data.get('version') != PROJECT_VERSION:
+    if data.get('version') not in (PROJECT_VERSION, MARKER_PROJECT_VERSION):
         raise ValueError('This project uses an unsupported file version.')
     media_path = Path(data['media_path'])
     if not media_path.is_absolute():
@@ -269,11 +274,17 @@ def load_project(file: Path) -> Project:
         style['preset'] = 'centered'
     if artwork := style.get('artwork'):
         style['artwork'] = str(local_path(file.parent / artwork))
+    markers = None
+    if (stored_markers := data.get('word_markers')) is not None:
+        from .word_markers import normalize_word_markers
+
+        markers = normalize_word_markers(Cue.from_dict(item) for item in stored_markers)
     return Project(
         root=file.parent, name=data['name'], media_path=local_path(media_path), media_hash=data['media_hash'],
         cues=validate_cues([Cue.from_dict(cue) for cue in data.get('cues', [])]),
         style=style, export=data.get('export', {}), reference_text=data.get('reference_text', ''),
         cache_references=data.get('cache_references', {}),
+        word_markers=markers,
         _undo=[validate_cues([Cue.from_dict(cue) for cue in state]) for state in data.get('undo', [])[-HISTORY_LIMIT:]],
         _redo=[validate_cues([Cue.from_dict(cue) for cue in state]) for state in data.get('redo', [])[-HISTORY_LIMIT:]],
         _file=file, _file_revision=hashlib.sha256(raw).hexdigest(),

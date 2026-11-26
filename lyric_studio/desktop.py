@@ -33,22 +33,27 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QSizePolicy,
     QSlider,
     QSplitter,
     QStackedWidget,
+    QTabBar,
     QTableView,
     QVBoxLayout,
     QWidget,
 )
 
 from .desktop_dialogs import ExportDialog, FormDialog, PRESETS, StyleDialog, TranscriptionDialog, choices, integer
+from .desktop_markers import WordMarkerEditor
 from .desktop_theme import DEFAULT_THEME, PALETTES, qt_palette, stylesheet
-from .desktop_widgets import CueDelegate, CueTableModel, Preview, Timeline, timecode
+from .desktop_widgets import CueDelegate, CueTableModel, MarkerTimeline, Preview, Timeline, matching_cue, timecode
 from .project import Cue, Project, create_project, import_subtitles, load_project, read_cues
 from .runtime import worker_command
 from .startup import startup_splash
 from .text_case import CASE_OPTIONS
 from .visuals import font_report, load_artwork, render_frame
+from .word_captions import word_captions
+from .word_markers import project_word_captions
 
 try:
     from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
@@ -119,6 +124,7 @@ class StudioWindow(QMainWindow):
         self._dirty = False
         self._loading_editor = False
         self._current_frame = None
+        self._word_preview: tuple[list[Cue], list[int]] | None = None
         self._artwork_path = None
         self._artwork = QImage()
         self._jobs: dict[str, QProcess] = {}
@@ -325,12 +331,29 @@ class StudioWindow(QMainWindow):
         row.addWidget(button("Home", self.close_project, name="toolbarLink"))
         row.addWidget(button("Reference lyrics", self.edit_reference, name="toolbarLink"))
         row.addWidget(button("Transcribe", self.transcribe))
-        row.addWidget(button("Style", self.edit_style))
-        row.addWidget(button("Export", self.export, primary=True))
+        self.header_style = button("Style", self.edit_style)
+        self.header_export = button("Export", self.export, primary=True)
+        row.addWidget(self.header_style)
+        row.addWidget(self.header_export)
         outer.addWidget(header)
 
-        body = QVBoxLayout()
-        body.setContentsMargins(24, 16, 24, 14)
+        self.editor_switch = QTabBar(objectName="editorSwitch")
+        self.editor_switch.setDrawBase(False)
+        self.editor_switch.setExpanding(False)
+        self.editor_switch.setAccessibleName("Editor workspace")
+        self.editor_switch.addTab("Caption Editor")
+        self.editor_switch.addTab("Word Markers")
+        switch_row = QHBoxLayout()
+        switch_row.setContentsMargins(24, 10, 24, 0)
+        switch_row.addWidget(self.editor_switch)
+        switch_row.addStretch(1)
+        outer.addLayout(switch_row)
+
+        self.editors = QStackedWidget()
+        self.editors.setContentsMargins(24, 11, 24, 14)
+        caption_editor = QWidget()
+        body = QVBoxLayout(caption_editor)
+        body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(15)
         main = QSplitter(Qt.Orientation.Horizontal)
         main.setHandleWidth(16)
@@ -343,8 +366,51 @@ class StudioWindow(QMainWindow):
         body.addWidget(main, 1)
         self.timeline_panel = self._timeline_panel()
         body.addWidget(self.timeline_panel)
-        outer.addLayout(body, 1)
+        self.editors.addWidget(caption_editor)
+        self.marker_editor = WordMarkerEditor(lambda: self.position, self.seek, self.toggle_play,
+                                              lambda: self.export(default_format="typemonkey"))
+        self.marker_timeline = MarkerTimeline()
+        self.marker_timeline.seek_requested.connect(self.seek)
+        self.marker_timeline.marker_selected.connect(self.marker_editor.select_marker)
+        self.marker_editor.selectionChanged.connect(self.marker_timeline.select_marker)
+        self.marker_editor.markersChanged.connect(self._word_markers_changed)
+        self.marker_editor.set_timeline_widget(self.marker_timeline)
+        self.editors.addWidget(self.marker_editor)
+        self.editor_switch.currentChanged.connect(self._switch_editor)
+        outer.addWidget(self.editors, 1)
         self.pages.addWidget(workspace)
+
+    def _switch_editor(self, index: int):
+        self.editors.setCurrentIndex(index)
+        self.header_style.setVisible(index == 0)
+        self.header_export.setVisible(index == 0)
+        if index == 1:
+            self._sync_word_markers()
+        self._update_cue_history()
+
+    def _sync_word_markers(self):
+        if not self.project or self.editors.currentIndex() != 1:
+            return
+        generated = word_captions(self.project.cues)
+        custom = self.project.word_markers
+        self.marker_timeline.cues = generated if custom is None else custom
+        self.marker_timeline.update()
+        self.marker_editor.set_track(generated, custom, self.duration)
+
+    def _word_markers_changed(self, markers: list[Cue] | None):
+        if self.project:
+            self.project.word_markers = markers
+            self.marker_timeline.cues = project_word_captions(self.project)
+            self.marker_timeline.update()
+            self._word_preview = None
+            self._render_preview(force=True)
+            self._update_cue_history()
+            self._mark_dirty()
+
+    def _set_timeline_media(self, duration: int, peaks: list[float]):
+        self.timeline.set_media(duration, peaks)
+        self.marker_timeline.set_media(duration, peaks)
+        self.marker_editor.set_duration(duration)
 
     def _panel(self, title):
         panel = QFrame(objectName="section")
@@ -361,17 +427,26 @@ class StudioWindow(QMainWindow):
         self.preview_mode = choices(PRESETS)
         self.preview_mode.setAccessibleName("Preview preset")
         self.preview_mode.currentIndexChanged.connect(self._preset_changed)
+        self.caption_mode = choices((("Line captions", "line"), ("Word captions", "word")))
+        self.caption_mode.setAccessibleName("Caption display")
+        self.caption_mode.setToolTip("Show whole lines or one timed word at a time.")
+        self.caption_mode.currentIndexChanged.connect(self._caption_mode_changed)
         self.guides = QCheckBox("Safe guides")
         self.guides.setChecked(True)
         self.guides.toggled.connect(self._guide_changed)
-        heading.addWidget(self.preview_mode)
         heading.addWidget(self.guides)
+        options = QHBoxLayout()
+        options.addWidget(self.preview_mode)
+        options.addWidget(self.caption_mode)
+        options.addStretch(1)
         self.preview = Preview()
         layout.addWidget(rule())
+        layout.addLayout(options)
         layout.addWidget(self.preview, 1)
         self.active_text = label("", "muted")
         self.active_text.setAccessibleName("Current subtitle")
         self.active_text.setMaximumHeight(24)
+        self.active_text.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         footer = QHBoxLayout()
         self.preview_time = label(timecode(0), "previewTime")
         self.preview_time.setAccessibleName("Preview timecode")
@@ -537,6 +612,7 @@ class StudioWindow(QMainWindow):
         QApplication.setPalette(qt_palette(palette))
         self.setStyleSheet(stylesheet(palette, self._scale))
         self.timeline.set_theme(palette)
+        self.marker_timeline.set_theme(palette)
         self.preview.set_theme(palette)
         self.cue_delegate.palette = palette
         self.table.viewport().update()
@@ -602,6 +678,8 @@ class StudioWindow(QMainWindow):
     def _set_opened(self, opened: bool):
         self.pages.setCurrentIndex(int(opened))
         if not opened:
+            self.marker_editor.clear_history()
+            self.marker_editor.set_track([], None, 0)
             self.statusBar().showMessage("Local processing")
         for item in self._project_actions:
             item.setEnabled(opened)
@@ -688,6 +766,8 @@ class StudioWindow(QMainWindow):
         self.autosave.stop()
         self._discard_transcription_job()
         self.stop()
+        self.marker_editor.clear_history()
+        self.marker_editor.set_track([], None, 0)
         self.project = project
         self._dirty = False
         self._show_save_indicator(False, "Saved")
@@ -700,6 +780,7 @@ class StudioWindow(QMainWindow):
         self.media_label.setText(project.media_path.name)
         self.media_label.setToolTip(str(project.media_path))
         self._current_frame = None
+        self.editor_switch.setCurrentIndex(0)
         self._set_opened(True)
         project_file = str(project.file)
         previous = self.settings.value("recentProjects", [], type=list)
@@ -713,6 +794,9 @@ class StudioWindow(QMainWindow):
         preset_index = self.preview_mode.findData(project.style.get("preset", "centered"))
         self.preview_mode.setCurrentIndex(max(0, preset_index))
         self.preview_mode.blockSignals(False)
+        self.caption_mode.blockSignals(True)
+        self.caption_mode.setCurrentIndex(max(0, self.caption_mode.findData(project.style.get("caption_mode", "line"))))
+        self.caption_mode.blockSignals(False)
         self._sync_cues()
         self._switching_project = False
         self._load_media()
@@ -720,7 +804,8 @@ class StudioWindow(QMainWindow):
     def _load_media(self):
         self.duration = self.position = 0
         self._pending_seek = None
-        self.timeline.set_media(0, [])
+        self.marker_timeline.set_zoom(0)
+        self._set_timeline_media(0, [])
         self._position_changed(0)
         if not self.project:
             return
@@ -761,6 +846,7 @@ class StudioWindow(QMainWindow):
         if self.player:
             self.player.setSource(QUrl())
         self.project = None
+        self._word_preview = None
         self._discard_transcription_job()
         self._set_opened(False)
 
@@ -819,7 +905,7 @@ class StudioWindow(QMainWindow):
     def _player_duration(self, duration: int):
         if duration > 0 and not self._switching_project:
             self.duration = duration
-            self.timeline.set_media(duration, self.timeline.peaks)
+            self._set_timeline_media(duration, self.timeline.peaks)
             self._position_changed(self.position)
 
     def _media_error(self, error, description):
@@ -829,6 +915,7 @@ class StudioWindow(QMainWindow):
     def _playback_state(self, state):
         playing = state == QMediaPlayer.PlaybackState.PlayingState
         self.play.setText("Pause" if playing else "Play")
+        self.marker_editor.set_playing(playing)
         if playing:
             self.preview_clock.start()
         else:
@@ -850,15 +937,15 @@ class StudioWindow(QMainWindow):
             return
         self.position = milliseconds
         self.timeline.set_position(milliseconds)
+        self.marker_timeline.set_position(milliseconds)
+        self.marker_editor.set_position(milliseconds)
         timestamp = timecode(milliseconds)
         self.time_display.setText(f"{timestamp}  /  {timecode(self.duration)}")
         self.preview_time.setText(timestamp)
         previous = self.model.active
         active = self.model.set_position(milliseconds)
-        if active != previous or self._current_frame is None:
-            self.active_text.setText(self.model.cues[active].text.replace("\n", " ") if active >= 0 else "")
-            self.active_text.setToolTip("")
-            if active >= 0 and not self.cue_edit.hasFocus() and not self.table.hasFocus():
+        if (active != previous or self._current_frame is None) and active >= 0:
+            if not self.cue_edit.hasFocus() and not self.table.hasFocus():
                 self.table.scrollTo(self.model.index(active, 0), QAbstractItemView.ScrollHint.EnsureVisible)
         self._render_preview()
 
@@ -878,26 +965,47 @@ class StudioWindow(QMainWindow):
         self.preview_aspect.setText(f"{aspect} preview")
         scale = min(1.0, 780 / max(width, height))
         width, height = max(1, round(width * scale)), max(1, round(height * scale))
-        active = self.model.active
-        visible = self.model.cues[active] if active >= 0 else None
+        word_mode = style.get("caption_mode") == "word"
+        if word_mode:
+            if self._word_preview is None:
+                words = project_word_captions(self.project)
+                self._word_preview = words, [word.start_ms for word in words]
+            words, starts = self._word_preview
+            active = matching_cue(words, self.position, starts)
+            visible = words[active] if active >= 0 else None
+            preview_cues = [visible] if visible else []
+        else:
+            active = self.model.active
+            visible = self.model.cues[active] if active >= 0 else None
+            preview_cues = self.model.cues
         preset = style.get("preset", "centered")
         animation = bool(style.get("fade_ms")) and visible and (
             self.position - visible.start_ms < style["fade_ms"] or visible.end_ms - self.position < style["fade_ms"]
         )
         timestamp = self.position if animation else None
-        signature = (active, timestamp, preset, width, height)
+        signature = (word_mode, active, timestamp, preset, width, height)
         if force or signature != self._current_frame:
             self._current_frame = signature
+            text = visible.text.replace("\n", " ") if visible else ""
+            if self.active_text.text() != text:
+                self.active_text.setText(text)
+                self.active_text.setToolTip(text)
             self.preview.safe_margin = float(style.get("safe_margin", 0.08))
             self.preview.transparent = preset == "transparent"
             self.preview.set_frame(render_frame(
-                self.model.cues, self.position, width, height, style,
+                preview_cues, self.position, width, height, style,
                 transparent=preset == "transparent", artwork=self._artwork,
             ))
 
     def _preset_changed(self, _index):
         if self.project:
             self.project.style["preset"] = self.preview_mode.currentData()
+            self._render_preview(force=True)
+            self._mark_dirty()
+
+    def _caption_mode_changed(self, _index):
+        if self.project:
+            self.project.style["caption_mode"] = self.caption_mode.currentData()
             self._render_preview(force=True)
             self._mark_dirty()
 
@@ -1049,8 +1157,7 @@ class StudioWindow(QMainWindow):
         self.model.update_cue(row, updated)
         self.timeline.cues = self.model.cues
         self.timeline.update()
-        if row == self.model.active:
-            self.active_text.setText(text.replace("\n", " "))
+        self._word_preview = None
         self._render_preview(force=True)
         self._mark_dirty()
 
@@ -1059,6 +1166,7 @@ class StudioWindow(QMainWindow):
             return
         self._editing = False
         current_id = selected_id or self.selected_id
+        self._word_preview = None
         self.model.reset_cues(self.project.cues)
         self.timeline.cues = self.model.cues
         if current_id:
@@ -1067,8 +1175,8 @@ class StudioWindow(QMainWindow):
         self._selection_changed()
         self._update_cue_history()
         self.cue_count.setText(f"{len(self.model.cues)} {'cue' if len(self.model.cues) == 1 else 'cues'}")
-        active = self.model.set_position(self.position)
-        self.active_text.setText(self.model.cues[active].text.replace("\n", " ") if active >= 0 else "")
+        self.model.set_position(self.position)
+        self._sync_word_markers()
         self._render_preview(force=True)
 
     def _set_cues(self, cues: list[Cue], selected_id: str | None = None):
@@ -1302,17 +1410,26 @@ class StudioWindow(QMainWindow):
     def _update_cue_history(self):
         can_undo = self.project is not None and self.project.can_undo
         can_redo = self.project is not None and self.project.can_redo
-        self.undo_action.setEnabled(can_undo)
+        marker_mode = self.project is not None and self.editors.currentIndex() == 1
+        self.undo_action.setText("&Undo marker edit" if marker_mode else "&Undo cue edit")
+        self.redo_action.setText("&Redo marker edit" if marker_mode else "&Redo cue edit")
+        self.undo_action.setEnabled(self.marker_editor.undo_button.isEnabled() if marker_mode else can_undo)
         self.undo_button.setEnabled(can_undo)
-        self.redo_action.setEnabled(can_redo)
+        self.redo_action.setEnabled(self.marker_editor.redo_button.isEnabled() if marker_mode else can_redo)
         self.redo_button.setEnabled(can_redo)
 
     def undo(self):
+        if self.editors.currentIndex() == 1:
+            self.marker_editor.undo()
+            return
         if self.project and self.project.undo():
             self._sync_cues()
             self._mark_dirty()
 
     def redo(self):
+        if self.editors.currentIndex() == 1:
+            self.marker_editor.redo()
+            return
         if self.project and self.project.redo():
             self._sync_cues()
             self._mark_dirty()
@@ -1520,7 +1637,7 @@ class StudioWindow(QMainWindow):
                 for value in raw_peaks
             ]
             self.duration = duration
-            self.timeline.set_media(duration, peaks)
+            self._set_timeline_media(duration, peaks)
             self._position_changed(self.position)
             if self.player and proxy.is_file():
                 with proxy.open("rb") as stream:
@@ -1560,11 +1677,12 @@ class StudioWindow(QMainWindow):
         self._render_preview(force=True)
         self._mark_dirty()
 
-    def export(self):
+    def export(self, *, default_format: str | None = None):
         if not self.project or self._running_task:
             return
         project = self.project
-        dialog = ExportDialog(project.export, project.exports_dir, project.name, self)
+        initial = project.export | {"format": default_format} if default_format else project.export
+        dialog = ExportDialog(initial, project.exports_dir, project.name, self)
         if not dialog.exec():
             return
         settings = dialog.settings()
@@ -1576,7 +1694,7 @@ class StudioWindow(QMainWindow):
         target = Path(raw_path).expanduser()
         if not target.is_absolute():
             target = project.exports_dir / target
-        if kind in ("ae", "png-sequence") and target.exists():
+        if dialog.is_directory_export and target.exists():
             self._error("Destination already exists", "Choose a new package directory.")
             return
         if target.exists():
@@ -1589,7 +1707,7 @@ class StudioWindow(QMainWindow):
         targets_media = kind not in ("srt", "vtt", "txt", "csv")
         if targets_media and not self._can_process_media():
             return
-        if targets_media and kind not in ("black", "png-sequence"):
+        if targets_media and kind not in ("black", "png-sequence", "typemonkey"):
             fonts = font_report(project.style)
             if fonts["missing_families"]:
                 missing = ", ".join(fonts["missing_families"])

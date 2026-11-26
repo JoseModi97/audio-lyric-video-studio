@@ -174,6 +174,14 @@ def stylesheet(palette: StudioPalette, scale: int) -> str:
         QTabWidget::pane {{ border: 1px solid {p.rule}; }}
         QTabBar::tab {{ background: {p.panel}; color: {p.ink}; padding: 7px 12px; }}
         QTabBar::tab:selected {{ background: {p.selected}; }}
+        QTabBar#editorSwitch::tab {{
+            color: {p.muted}; background: transparent; border: 1px solid transparent;
+            border-radius: 7px; margin-right: 4px; padding: 7px 13px;
+        }}
+        QTabBar#editorSwitch::tab:hover {{ color: {p.ink}; background: {p.selected}; }}
+        QTabBar#editorSwitch::tab:selected {{
+            color: {p.accent}; background: {p.active}; border-color: {p.rule}; font-weight: 650;
+        }}
         QSlider::groove:horizontal {{ height: 4px; background: {p.rule}; border-radius: 2px; }}
         QSlider::sub-page:horizontal {{ background: {p.waveform}; border-radius: 2px; }}
         QSlider::handle:horizontal {{

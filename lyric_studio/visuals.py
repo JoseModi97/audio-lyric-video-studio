@@ -114,6 +114,8 @@ def _draw_caption(painter: QPainter, cue: Cue, box: QRectF, size: int, color: QC
     painter.setClipRect(box)
     point = QPointF(box.x(), box.y() + max(0.0, (box.height() - height) / 2))
     fade = _float(style, 'fade_ms', 0, 5000)
+    if style.get('caption_mode') == 'word':
+        fade = min(fade, (cue.end_ms - cue.start_ms) / 4)
     if fade and active:
         entrance, exit_mode = style.get('entrance', 'fade'), style.get('exit', 'fade')
         entering = min(1.0, max(0.0, (time_ms - cue.start_ms) / fade))
@@ -191,10 +193,11 @@ def render_frame(cues: list[Cue], time_ms: int, width: int, height: int, style: 
         size = round(size * 1.45)
     centered = QRectF(box.x(), box.y() + box.height() * 0.24, box.width(), box.height() * 0.52)
     context = _color(style['context_color'], '#9AA6BC')
-    if preset in ('context', 'playlist') and active_index > 0:
+    show_context = style.get('caption_mode') != 'word'
+    if show_context and preset in ('context', 'playlist') and active_index > 0:
         upper = QRectF(box.x(), box.y(), box.width(), box.height() * 0.22)
         _draw_caption(painter, cues[active_index - 1], upper, max(10, int(size * 0.63)), context, style, time_ms, False)
-    if preset in ('context', 'playlist', 'active-next') and active_index + 1 < len(cues):
+    if show_context and preset in ('context', 'playlist', 'active-next') and active_index + 1 < len(cues):
         lower = QRectF(box.x(), box.y() + box.height() * 0.78, box.width(), box.height() * 0.22)
         _draw_caption(painter, cues[active_index + 1], lower, max(10, int(size * 0.63)), context, style, time_ms, False)
     _draw_caption(painter, cue, centered, max(8, size), _color(style['active_color'], '#FFFFFF'), style, time_ms, True)

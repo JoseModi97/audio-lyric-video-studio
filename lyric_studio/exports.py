@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections.abc import Callable
+from dataclasses import replace
 from fractions import Fraction
 from math import ceil
 import os
@@ -15,6 +16,8 @@ import tempfile
 from .media import duration_ms, input_options
 from .project import Project, export_subtitles, local_path, subtitle_metadata_path, verify_media, write_json
 from .runtime import child_process_options, media_tool
+from .wav_markers import write_wav_markers
+from .word_markers import project_word_captions
 
 
 Progress = Callable[[float, str], None]
@@ -27,7 +30,8 @@ CODECS = {
     'webm-alpha': ('.webm', ['-c:v', 'libvpx-vp9', '-pix_fmt', 'yuva420p', '-b:v', '0', '-crf', '23', '-auto-alt-ref', '0']),
 }
 SUBTITLES = {'srt', 'vtt', 'txt', 'csv'}
-FORMATS = sorted(set(CODECS) | SUBTITLES | {'ae', 'png-sequence'})
+DIRECTORY_FORMATS = {'ae', 'png-sequence', 'typemonkey'}
+FORMATS = sorted(set(CODECS) | SUBTITLES | DIRECTORY_FORMATS)
 
 
 def _protect_source(project: Project, target: Path) -> None:
@@ -44,7 +48,8 @@ def _temporary(parent: Path, suffix: str) -> Path:
         return Path(stream.name)
 
 
-def _run_ffmpeg(command: list[str], length: int, progress: Progress, offset: float, staging: Path) -> None:
+def _run_ffmpeg(command: list[str], length: int, progress: Progress, offset: float, staging: Path,
+                *, media: str = 'video') -> None:
     with tempfile.TemporaryFile() as diagnostics, subprocess.Popen(
         [media_tool('ffmpeg'), '-nostdin', '-hide_banner', '-v', 'warning', '-nostats',
          '-progress', 'pipe:1', '-y', *command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=diagnostics,
@@ -54,14 +59,14 @@ def _run_ffmpeg(command: list[str], length: int, progress: Progress, offset: flo
             for line in process.stdout:
                 if line.startswith('out_time_us=') and line.strip().split('=', 1)[-1].lstrip('-').isdigit():
                     value = int(line.strip().split('=', 1)[-1])
-                    progress(offset + (1 - offset) * max(0, min(0.99, value / 1000 / length)), 'Encoding video locally')
+                    progress(offset + (1 - offset) * max(0, min(0.99, value / 1000 / length)), f'Encoding {media} locally')
         except BaseException:
             process.kill()
             raise
         if process.wait():
             diagnostics.seek(0)
             message = diagnostics.read(8000).decode('utf-8', 'replace').strip()
-            raise RuntimeError('Video encoding failed. ' + message[-3000:])
+            raise RuntimeError(f'{media.capitalize()} encoding failed. ' + message[-3000:])
 
 
 def _frame_schedule(project: Project, count: int, rate: Fraction) -> list[int]:
@@ -240,12 +245,44 @@ def _sequence(project: Project, target: Path, width: int, height: int, rate: Fra
         frames.rename(target)
 
 
+def _word_marker_package(project: Project, target: Path, progress: Progress) -> None:
+    if target.exists():
+        raise FileExistsError('Choose a new folder for the word marker export.')
+    if not target.parent.is_dir():
+        raise ValueError('Choose an output whose parent folder exists.')
+    words = project_word_captions(project)
+    if not words:
+        raise ValueError('Add word markers or generate them from captions before exporting.')
+    media = verify_media(project.media_path, project.media_hash)
+    length = duration_ms(media)
+    with tempfile.TemporaryDirectory(prefix='lyric-word-markers-', dir=target.parent) as folder:
+        staging = Path(folder) / 'package'
+        staging.mkdir()
+        audio = staging / 'audio.wav'
+        command = [*input_options(media), '-map', '0:a:0', '-map_metadata', '-1', '-map_chapters', '-1',
+                   '-c:a', 'pcm_s24le', '-rf64', 'auto', str(audio)]
+        _run_ffmpeg(command, length, progress, 0, staging, media='audio')
+        progress(0.99, 'Writing After Effects word markers')
+        if words[-1].start_ms >= duration_ms(audio):
+            raise ValueError('Some word markers start after the exported audio ends. Adjust their timing and export again.')
+        write_wav_markers(audio, words)
+        (staging / 'lyrics.txt').write_text(' '.join(word.text for word in words) + '\n', encoding='utf-8')
+        progress(0.999, 'Finalizing marked audio and lyrics')
+        staging.rename(target)
+
+
 def export_project(project: Project, target: Path, kind: str, width: int, height: int, fps: float,
                    progress: Progress, *, include_alpha: bool = False, include_metadata: bool = False) -> None:
     target = local_path(target).resolve()
     _protect_source(project, target)
     if kind not in FORMATS:
         raise ValueError('Unknown export format.')
+    if kind == 'typemonkey':
+        _word_marker_package(project, target, progress)
+        progress(1.0, 'Export complete')
+        return
+    if project.style.get('caption_mode') == 'word':
+        project = replace(project, cues=project_word_captions(project))
     if kind in SUBTITLES:
         if target.suffix.lower() != '.' + kind:
             raise ValueError(f'Choose a .{kind} output for this export format.')

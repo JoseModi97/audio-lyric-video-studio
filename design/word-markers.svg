@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="utf-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="944" viewBox="0 0 1440 944" role="img">
+  <title>Word Markers workspace · Audio &amp; Lyric Video Studio</title>
+  <rect width="1440" height="944" fill="#f5f1fc" />
+  <g fill="#251838" font-family="Segoe UI, Arial, sans-serif" font-size="14">
+    <g id="project-header" aria-label="Project toolbar">
+      <rect width="1440" height="76" fill="#ffffff" />
+      <path d="M0 75.5H1440" stroke="#d9cdec" />
+      <rect x="24" y="19" width="38" height="38" rx="9" fill="#e9dfff" />
+      <text x="43" y="43" fill="#5939c6" font-weight="700" text-anchor="middle">AL</text>
+      <text x="76" y="34" font-size="22" font-weight="700">After the Rain</text>
+      <text x="77" y="55" fill="#625475" font-size="13">after-the-rain.wav</text>
+      <text x="1038" y="43" fill="#5939c6" font-size="13">Saved</text>
+      <text x="1106" y="43" font-weight="600">Home</text>
+      <text x="1175" y="43" font-weight="600">Reference lyrics</text>
+      <rect x="1313" y="20" width="103" height="36" rx="7" fill="#f8f4fe" stroke="#d9cdec" />
+      <text x="1364.5" y="43" font-weight="600" text-anchor="middle">Transcribe</text>
+    </g>
+    <g id="workspaces" aria-label="Workspace tabs">
+      <rect x="24" y="89" width="288" height="40" rx="9" fill="#f0eaf9" />
+      <rect x="170" y="91" width="140" height="36" rx="7" fill="#5939c6" />
+      <text x="97" y="114" fill="#625475" font-weight="600" text-anchor="middle">Caption Editor</text>
+      <text x="240" y="114" fill="#ffffff" font-weight="700" text-anchor="middle">Word Markers</text>
+    </g>
+    <g id="audio-timeline" aria-label="Audio timeline">
+      <rect x="24" y="145" width="1392" height="326" rx="12" fill="#ffffff" stroke="#d9cdec" />
+      <text x="42" y="181" font-size="17" font-weight="700">Audio timeline</text>
+      <text x="1271" y="181" fill="#625475" font-family="Consolas, monospace" text-anchor="end">00:00:02.095</text>
+      <rect x="1288" y="158" width="110" height="35" rx="7" fill="#5939c6" />
+      <path d="M1320 169.5l0 13 10-6.5Z" fill="#ffffff" />
+      <text x="1355" y="180" fill="#ffffff" font-weight="700" text-anchor="middle">Play</text>
+
+      <rect x="42" y="207" width="1356" height="245" rx="8" fill="#f0eaf9" />
+      <path d="M42 237.5H1398 M42 386.5H1398" stroke="#d9cdec" />
+      <g id="time-ruler" fill="#625475" font-family="Consolas, monospace" font-size="12">
+        <path d="M63 237V438 M227 237V438 M391 237V438 M555 237V438 M719 237V438 M883 237V438 M1047 237V438 M1211 237V438 M1375 237V438" fill="none" stroke="#d9cdec" />
+        <text x="63" y="227">00:00</text>
+        <text x="227" y="227" text-anchor="middle">00:01</text>
+        <text x="391" y="227" text-anchor="middle">00:02</text>
+        <text x="555" y="227" text-anchor="middle">00:03</text>
+        <text x="719" y="227" text-anchor="middle">00:04</text>
+        <text x="883" y="227" text-anchor="middle">00:05</text>
+        <text x="1047" y="227" text-anchor="middle">00:06</text>
+        <text x="1211" y="227" text-anchor="middle">00:07</text>
+        <text x="1375" y="227" text-anchor="end">00:08</text>
+      </g>
+      <path id="waveform" aria-label="Audio waveform" transform="translate(0 7)" d="M63.0 304.0v0.0 M66.1 303.9v0.3 M69.2 303.8v0.4 M72.2 303.4v1.3 M75.3 303.6v0.9 M78.4 302.8v2.5 M81.5 303.5v1.0 M84.6 302.4v3.1 M87.6 302.8v2.5 M90.7 302.6v2.9 M93.8 301.8v4.4 M96.9 303.0v2.1 M100.0 301.0v5.9 M103.0 302.6v2.8 M106.1 300.9v6.2 M109.2 302.4v3.3 M112.3 301.7v4.6 M115.4 302.6v2.8 M118.4 301.9v4.3 M121.5 301.9v4.2 M124.6 299.9v8.2 M127.7 301.6v4.9 M130.8 298.6v10.7 M133.8 302.1v3.7 M136.9 298.6v10.8 M140.0 300.3v7.3 M143.1 299.6v8.7 M146.2 298.2v11.5 M149.2 301.2v5.7 M152.3 296.8v14.4 M155.4 300.9v6.2 M158.5 296.9v14.2 M161.6 300.5v6.9 M164.6 298.9v10.3 M167.7 301.2v5.6 M170.8 300.2v7.6 M173.9 299.9v8.2 M177.0 296.4v15.2 M180.0 299.1v9.7 M183.1 293.5v20.9 M186.2 299.9v8.3 M189.3 291.5v25.0 M192.4 295.1v17.8 M195.4 290.4v27.1 M198.5 283.9v40.2 M201.6 291.4v25.1 M204.7 267.5v73.1 M207.8 286.9v34.1 M210.8 254.9v98.3 M213.9 279.1v49.8 M217.0 260.0v88.0 M220.1 281.6v44.9 M223.2 277.2v53.7 M226.2 271.5v65.0 M229.3 250.6v106.8 M232.4 271.5v64.9 M235.5 246.1v115.8 M238.6 284.6v38.9 M241.6 261.8v84.4 M244.7 284.4v39.1 M247.8 281.8v44.5 M250.9 283.7v40.7 M254.0 294.8v18.4 M257.0 287.3v33.4 M260.1 298.7v10.7 M263.2 291.9v24.2 M266.3 299.2v9.7 M269.4 296.1v15.7 M272.4 300.4v7.2 M275.5 300.3v7.3 M278.6 298.6v10.8 M281.7 294.7v18.6 M284.8 296.6v14.8 M287.8 288.3v31.5 M290.9 296.3v15.5 M294.0 282.6v42.9 M297.1 290.9v26.2 M300.2 280.5v47.1 M303.2 274.9v58.1 M306.3 283.7v40.6 M309.4 255.6v96.8 M312.5 284.9v38.2 M315.6 244.1v119.7 M318.6 277.5v53.1 M321.7 251.5v105.0 M324.8 280.9v46.3 M327.9 277.3v53.5 M331.0 271.4v65.2 M334.0 256.1v95.8 M337.1 268.4v71.2 M340.2 243.8v120.5 M343.3 278.5v51.1 M346.4 251.8v104.4 M349.4 281.6v44.8 M352.5 270.6v66.9 M355.6 275.2v57.6 M358.7 287.6v32.8 M361.8 276.6v54.8 M364.8 296.1v15.8 M367.9 283.6v40.9 M371.0 296.9v14.2 M374.1 291.7v24.5 M377.2 299.4v9.2 M380.2 298.6v10.9 M383.3 298.4v11.2 M386.4 296.2v15.5 M389.5 297.0v13.9 M392.6 291.1v25.9 M395.6 296.6v14.9 M398.7 285.8v36.4 M401.8 294.3v19.3 M404.9 282.4v43.2 M408.0 280.0v48.0 M411.0 283.4v41.2 M414.1 259.6v88.8 M417.2 287.8v32.5 M420.3 243.6v120.7 M423.4 278.7v50.6 M426.4 245.9v116.2 M429.5 280.6v46.9 M432.6 269.4v69.1 M435.7 271.7v64.7 M438.8 263.5v80.9 M441.8 268.2v71.6 M444.9 250.2v107.5 M448.0 277.6v52.8 M451.1 257.3v93.4 M454.2 287.5v33.0 M457.2 274.5v59.0 M460.3 282.4v43.2 M463.4 289.7v28.7 M466.5 283.3v41.4 M469.6 297.9v12.2 M472.6 288.0v32.0 M475.7 298.7v10.6 M478.8 293.5v21.0 M481.9 300.3v7.4 M485.0 298.6v10.9 M488.0 299.6v8.9 M491.1 298.9v10.1 M494.2 298.8v10.3 M497.3 296.3v15.5 M500.4 299.3v9.3 M503.4 295.4v17.2 M506.5 300.7v6.7 M509.6 296.4v15.1 M512.7 297.8v12.4 M515.8 298.6v10.8 M518.8 295.3v17.4 M521.9 300.6v6.7 M525.0 294.4v19.2 M528.1 300.4v7.2 M531.2 295.6v16.8 M534.2 300.9v6.3 M537.3 298.7v10.7 M540.4 299.9v8.3 M543.5 299.6v8.9 M546.6 298.8v10.4 M549.6 296.4v15.1 M552.7 299.0v10.1 M555.8 294.9v18.2 M558.9 300.7v6.6 M562.0 295.1v17.7 M565.0 296.8v14.4 M568.1 296.6v14.8 M571.2 291.6v24.8 M574.3 298.3v11.4 M577.4 286.1v35.8 M580.4 296.7v14.5 M583.5 282.7v42.6 M586.6 295.3v17.3 M589.7 285.2v37.7 M592.8 288.8v30.4 M595.8 287.2v33.6 M598.9 278.9v50.2 M602.0 265.2v77.7 M605.1 273.7v60.5 M608.2 247.9v112.2 M611.2 281.3v45.3 M614.3 245.3v117.3 M617.4 261.1v85.8 M620.5 257.9v92.1 M623.6 237.2v133.5 M626.6 275.4v57.1 M629.7 232.0v144.0 M632.8 280.0v48.1 M635.9 242.5v123.1 M639.0 284.8v38.3 M642.0 268.6v70.9 M645.1 283.6v40.9 M648.2 288.5v30.9 M651.3 283.4v41.1 M654.4 280.8v46.5 M657.4 288.5v31.0 M660.5 282.4v43.1 M663.6 296.0v16.0 M666.7 288.3v31.3 M669.8 294.7v18.5 M672.8 294.1v19.8 M675.9 291.2v25.7 M679.0 297.8v12.3 M682.1 287.9v32.3 M685.2 298.1v11.8 M688.2 285.3v37.4 M691.3 296.8v14.4 M694.4 286.0v36.1 M697.5 291.3v25.3 M700.6 293.0v22.0 M703.6 281.3v45.3 M706.7 272.2v63.6 M709.8 273.7v60.6 M712.9 252.4v103.2 M716.0 277.6v52.7 M719.0 245.4v117.3 M722.1 266.9v74.3 M725.2 255.0v97.9 M728.3 241.4v125.3 M731.4 272.6v62.8 M734.4 232.0v144.0 M737.5 282.0v44.1 M740.6 242.0v124.0 M743.7 285.9v36.1 M746.8 267.0v74.0 M749.8 286.0v36.0 M752.9 290.7v26.5 M756.0 286.4v35.3 M759.1 286.9v34.2 M762.2 290.6v26.8 M765.2 287.5v33.0 M768.3 296.6v14.9 M771.4 291.6v24.9 M774.5 297.7v12.6 M777.6 295.8v16.5 M780.6 294.7v18.6 M783.7 298.9v10.3 M786.8 292.3v23.3 M789.9 300.1v7.8 M793.0 291.1v25.8 M796.0 299.4v9.1 M799.1 291.9v24.2 M802.2 296.8v14.4 M805.3 295.8v16.3 M808.4 291.1v25.7 M811.4 288.1v31.7 M814.5 285.3v37.5 M817.6 274.3v59.5 M820.7 284.5v38.9 M823.8 264.3v79.4 M826.8 281.3v45.3 M829.9 264.0v79.9 M833.0 255.3v97.3 M836.1 272.6v62.8 M839.2 232.0v144.0 M842.2 281.4v45.3 M845.3 232.0v144.0 M848.4 279.8v48.4 M851.5 243.0v122.1 M854.6 275.3v57.5 M857.6 273.4v61.3 M860.7 269.2v69.7 M863.8 272.5v63.0 M866.9 271.9v64.1 M870.0 266.8v74.5 M873.0 283.4v41.1 M876.1 273.8v60.3 M879.2 291.9v24.3 M882.3 285.3v37.4 M885.4 287.2v33.7 M888.4 294.4v19.2 M891.5 286.9v34.2 M894.6 299.1v9.8 M897.7 289.8v28.4 M900.8 299.9v8.2 M903.8 294.1v19.7 M906.9 299.6v8.8 M910.0 298.7v10.5 M913.1 298.4v11.2 M916.2 299.0v9.9 M919.2 297.9v12.1 M922.3 296.6v14.7 M925.4 298.9v10.2 M928.5 296.1v15.8 M931.6 300.6v6.8 M934.6 297.3v13.5 M937.7 297.4v13.1 M940.8 299.2v9.5 M943.9 294.9v18.2 M947.0 300.8v6.4 M950.0 294.1v19.7 M953.1 300.9v6.3 M956.2 295.6v16.8 M959.3 300.2v7.6 M962.4 298.8v10.5 M965.4 298.8v10.4 M968.5 299.7v8.7 M971.6 298.0v12.0 M974.7 297.0v13.9 M977.8 298.7v10.6 M980.8 296.2v15.6 M983.9 301.0v6.1 M987.0 297.2v13.6 M990.1 297.8v12.4 M993.2 299.1v9.8 M996.2 295.1v17.8 M999.3 300.7v6.6 M1002.4 294.1v19.8 M1005.5 300.9v6.2 M1008.6 295.3v17.4 M1011.6 300.3v7.5 M1014.7 298.3v11.3 M1017.8 298.8v10.4 M1020.9 300.1v7.8 M1024.0 297.9v12.2 M1027.0 297.3v13.4 M1030.1 298.5v11.1 M1033.2 296.3v15.4 M1036.3 300.7v6.7 M1039.4 297.1v13.8 M1042.4 298.2v11.7 M1045.5 298.9v10.1 M1048.6 295.3v17.4 M1051.7 300.6v6.9 M1054.8 294.1v19.9 M1057.8 300.9v6.2 M1060.9 295.0v17.9 M1064.0 300.3v7.4 M1067.1 297.9v12.2 M1070.2 298.9v10.3 M1073.2 300.5v7.0 M1076.3 297.8v12.3 M1079.4 297.6v12.8 M1082.5 298.2v11.6 M1085.6 296.4v15.2 M1088.6 300.3v7.4 M1091.7 297.0v13.9 M1094.8 298.5v10.9 M1097.9 298.8v10.4 M1101.0 295.6v16.9 M1104.0 300.5v7.1 M1107.1 294.1v19.8 M1110.2 300.9v6.2 M1113.3 294.8v18.4 M1116.4 300.4v7.3 M1119.4 297.5v13.0 M1122.5 298.9v10.2 M1125.6 301.0v6.1 M1128.7 297.8v12.4 M1131.8 297.9v12.1 M1134.8 298.0v12.0 M1137.9 296.5v14.9 M1141.0 300.0v8.1 M1144.1 297.0v14.0 M1147.2 298.9v10.2 M1150.2 298.7v10.7 M1153.3 295.8v16.3 M1156.4 300.3v7.3 M1159.5 294.1v19.7 M1162.6 300.9v6.1 M1165.6 294.6v18.8 M1168.7 300.4v7.1 M1171.8 297.1v13.8 M1174.9 299.0v10.1 M1178.0 300.6v6.8 M1181.0 297.7v12.5 M1184.1 298.3v11.4 M1187.2 297.8v12.4 M1190.3 296.7v14.6 M1193.4 299.6v8.8 M1196.4 297.0v14.1 M1199.5 299.3v9.4 M1202.6 298.5v10.9 M1205.7 296.1v15.7 M1208.8 300.2v7.5 M1211.8 294.2v19.6 M1214.9 301.0v6.1 M1218.0 294.4v19.1 M1221.1 300.5v7.0 M1224.2 296.7v14.5 M1227.2 299.0v9.9 M1230.3 300.2v7.6 M1233.4 297.7v12.6 M1236.5 298.6v10.7 M1239.6 297.6v12.8 M1242.6 296.9v14.3 M1245.7 299.3v9.5 M1248.8 297.0v14.1 M1251.9 299.7v8.6 M1255.0 298.4v11.2 M1258.0 296.5v15.1 M1261.1 300.1v7.8 M1264.2 294.3v19.4 M1267.3 301.0v6.0 M1270.4 294.3v19.4 M1273.4 300.6v6.9 M1276.5 296.4v15.3 M1279.6 299.1v9.8 M1282.7 299.7v8.5 M1285.8 297.7v12.6 M1288.8 299.0v10.0 M1291.9 297.4v13.1 M1295.0 297.1v13.9 M1298.1 298.9v10.1 M1301.2 297.0v14.1 M1304.2 300.1v7.8 M1307.3 298.3v11.4 M1310.4 296.8v14.4 M1313.5 300.0v8.0 M1316.6 294.5v19.1 M1319.6 301.0v6.1 M1322.7 294.2v19.7 M1325.8 300.6v6.8 M1328.9 296.0v15.9 M1332.0 299.2v9.6 M1335.0 299.3v9.4 M1338.1 297.7v12.6 M1341.2 299.4v9.3 M1344.3 297.3v13.4 M1347.4 297.3v13.4 M1350.4 298.6v10.8 M1353.5 297.0v14.0 M1356.6 300.5v6.9 M1359.7 298.2v11.6 M1362.8 297.2v13.7 M1365.8 299.9v8.2 M1368.9 294.6v18.7 M1372.0 300.9v6.1" fill="none" stroke="#7859c4" stroke-opacity="0.68" stroke-width="1.8" />
+      <g id="word-marker-points" aria-label="Six word marker positions" fill="#5939c6" stroke="#5939c6">
+        <path d="M197.5 405V431 M302.4 405V431 M596 405V431 M701 405V431 M820.7 405V431" stroke-opacity="0.56" />
+        <polygon points="197.5,406 202.5,411 197.5,416 192.5,411" />
+        <polygon points="302.4,406 307.4,411 302.4,416 297.4,411" />
+        <polygon points="596,406 601,411 596,416 591,411" />
+        <polygon points="701,406 706,411 701,416 696,411" />
+        <polygon points="820.7,406 825.7,411 820.7,416 815.7,411" />
+        <path d="M406.6 237V411" stroke-width="2" />
+        <path d="M401.6 237H411.6L406.6 244Z" stroke="none" />
+        <polygon points="406.6,405 412.6,411 406.6,417 400.6,411" stroke="#ffffff" stroke-width="1.5" />
+      </g>
+      <g id="word-marker-labels" fill="#625475" font-size="13" text-anchor="middle">
+        <text x="197.5" y="445">After</text>
+        <text x="302.4" y="445">the</text>
+        <rect x="381.6" y="425" width="50" height="22" rx="5" fill="#e9dfff" />
+        <text x="406.6" y="441" fill="#5939c6" font-weight="700">rain</text>
+        <text x="596" y="445">comes</text>
+        <text x="701" y="445">the</text>
+        <text x="820.7" y="445">light</text>
+      </g>
+    </g>
+    <g id="word-marker-table" aria-label="Word markers">
+      <rect x="24" y="487" width="1004" height="422" rx="12" fill="#ffffff" stroke="#d9cdec" />
+      <text x="42" y="522" font-size="17" font-weight="700">Word markers</text>
+      <text x="1010" y="521" fill="#625475" font-size="13" text-anchor="end">6 words</text>
+      <rect x="42" y="540" width="968" height="32" rx="5" fill="#f8f4fe" />
+      <text x="54" y="561" fill="#625475" font-size="13" font-weight="600">Start</text>
+      <text x="263" y="561" fill="#625475" font-size="13" font-weight="600">Word</text>
+      <path d="M42 613.5H1010 M42 654.5H1010 M42 695.5H1010 M42 736.5H1010 M42 777.5H1010 M42 818.5H1010" fill="none" stroke="#f0eaf9" />
+      <rect x="42" y="655" width="968" height="40" rx="5" fill="#e9dfff" />
+      <rect x="42" y="655" width="3" height="40" rx="1.5" fill="#5939c6" />
+      <g font-family="Consolas, monospace" font-size="14">
+        <text x="54" y="596">00:00:00.820</text>
+        <text x="54" y="637">00:00:01.460</text>
+        <text x="54" y="678" fill="#5939c6">00:00:02.095</text>
+        <text x="54" y="719">00:00:03.250</text>
+        <text x="54" y="760">00:00:03.890</text>
+        <text x="54" y="801">00:00:04.620</text>
+      </g>
+      <text x="263" y="596">After</text>
+      <text x="263" y="637">the</text>
+      <text x="263" y="678" fill="#5939c6" font-weight="700">rain</text>
+      <text x="263" y="719">comes</text>
+      <text x="263" y="760">the</text>
+      <text x="263" y="801">light</text>
+      <rect x="42" y="855" width="148" height="36" rx="7" fill="#f8f4fe" stroke="#d9cdec" />
+      <text x="116" y="878" font-weight="600" text-anchor="middle">Add at playhead</text>
+      <rect x="198" y="855" width="68" height="36" rx="7" fill="#f8f4fe" stroke="#d9cdec" />
+      <text x="232" y="878" font-weight="600" text-anchor="middle">Undo</text>
+      <rect x="274" y="855" width="68" height="36" rx="7" fill="#ffffff" stroke="#d9cdec" />
+      <text x="308" y="878" fill="#625475" font-weight="600" text-anchor="middle">Redo</text>
+      <rect x="839" y="855" width="171" height="36" rx="7" fill="#f8f4fe" stroke="#d9cdec" />
+      <text x="924.5" y="878" font-weight="600" text-anchor="middle">Reset from captions</text>
+    </g>
+    <g id="word-marker-inspector" aria-label="Edit marker">
+      <rect x="1046" y="487" width="370" height="422" rx="12" fill="#ffffff" stroke="#d9cdec" />
+      <text x="1064" y="522" font-size="17" font-weight="700">Edit marker</text>
+      <text x="1064" y="565" fill="#625475" font-size="13" font-weight="600">Start time</text>
+      <rect x="1146" y="542" width="252" height="36" rx="7" fill="#f8f4fe" stroke="#d9cdec" />
+      <text x="1157" y="565" font-family="Consolas, monospace">00:00:02.095</text>
+      <text x="1064" y="613" fill="#625475" font-size="13" font-weight="600">Word</text>
+      <rect x="1146" y="590" width="252" height="36" rx="7" fill="#f8f4fe" stroke="#d9cdec" />
+      <text x="1157" y="613">rain</text>
+      <rect x="1064" y="644" width="161" height="36" rx="7" fill="#f8f4fe" stroke="#d9cdec" />
+      <rect x="1237" y="644" width="161" height="36" rx="7" fill="#f8f4fe" stroke="#d9cdec" />
+      <text x="1144.5" y="667" font-weight="600" text-anchor="middle">Jump to marker</text>
+      <text x="1317.5" y="667" font-weight="600" text-anchor="middle">Use playhead time</text>
+      <rect x="1064" y="692" width="78" height="36" rx="7" fill="#f8f4fe" stroke="#d9cdec" />
+      <rect x="1285" y="692" width="113" height="36" rx="7" fill="#5939c6" />
+      <text x="1103" y="715" font-weight="600" text-anchor="middle">Delete</text>
+      <text x="1341.5" y="715" fill="#ffffff" font-weight="700" text-anchor="middle">Save marker</text>
+      <path d="M1064 836.5H1398" stroke="#d9cdec" />
+      <rect x="1064" y="855" width="334" height="36" rx="7" fill="#f8f4fe" stroke="#d9cdec" />
+      <text x="1231" y="878" font-weight="700" text-anchor="middle">Export audio and lyrics…</text>
+    </g>
+  </g>
+</svg>
