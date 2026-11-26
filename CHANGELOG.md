@@ -2,6 +2,12 @@
 
 Git tags use the form `vMAJOR.MINOR.PATCH`. Keep the Python package version and the Windows installer version aligned with the tag for each new release.
 
+## 0.1.14
+
+- Pan a zoomed timeline by dragging the range bar and resize its ends to zoom in either workspace.
+- Keep the playhead visible when zooming and reveal it from the ruler after panning away.
+- Scrub past either edge of the visible timeline while dragging the playhead.
+
 ## 0.1.13
 
 - Drag word markers on the waveform to adjust their timing with Undo and Redo.
@@ -39,6 +45,7 @@ The [SHA-256 manifest](packaging/release-checksums.sha256) records the verified 
 
 | Version | Installer format | Source tag |
 | --- | --- | --- |
+| 0.1.14 | Setup EXE | `v0.1.14` |
 | 0.1.13 | Setup EXE | `v0.1.13` |
 | 0.1.12 | Setup EXE | `v0.1.12` |
 | 0.1.11 | Setup EXE | `v0.1.11` |

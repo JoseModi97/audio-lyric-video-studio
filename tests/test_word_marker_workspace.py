@@ -53,7 +53,7 @@ def _exercise_workspace(directory):
         editor = window.marker_editor
         assert editor.table.rowCount() == 2
         timeline = window.marker_timeline
-        second_point = QPoint(round(timeline._x(640)), timeline.height() - 22)
+        second_point = QPoint(round(timeline._x(640)), timeline._lyrics_top() + 8)
         QTest.mouseClick(timeline, Qt.MouseButton.LeftButton, pos=second_point)
         assert editor.table.currentRow() == 1 and window.position == 640
 

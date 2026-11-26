@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "audio-lyric-video-studio"
-version = "0.1.13"
+version = "0.1.14"
 description = "Offline Windows subtitle editor and lyric video studio"
 requires-python = ">=3.11"
 dependencies = ["PySide6>=6.8,<7", "faster-whisper>=1.2,<2"]

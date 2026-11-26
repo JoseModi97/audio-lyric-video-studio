@@ -9,8 +9,12 @@ See the [release history](CHANGELOG.md) for source tags and archived Windows ins
 1. Run the Windows x64 `-setup.exe` from `release/`. Use **Launch Studio** on the Finish page to open the app, or open **Audio & Lyric Video Studio** from the Start menu.
 2. Create a project and choose a local audio file or a video containing audio. Keep the original in place or use **Relink Media** if it moves. The project keeps its edits, cue history, and cache in a separate folder.
 3. Paste or import reference lyrics, import existing SRT/VTT timings, or run automatic transcription. With **Use reference lyrics as final captions** selected, Studio puts your wording into timed captions and checks uncertain word times against the local audio. Review cues marked **Review**, the **Unmatched** details, and markers labeled **Estimated** to see where timing still needs attention.
-4. Play and scrub the waveform. Press **Space** to play or pause. Scroll over the audio or lyrics lane to zoom around the pointer, or drag the **Zoom** slider. In the lyrics lane, drag either edge of a caption to adjust its timing and right-click a caption to delete it. Use **Undo** or **Redo** above the timeline to step through changes. Use the **Transport** and **Edit** menus for keyboard shortcuts, split, merge, nudge, loop, and tap timing.
+4. Play and scrub the timeline. Press **Space** to play or pause. Drag the playhead on the time ruler or drag across the waveform to seek. Hold the pointer near a timeline edge while dragging to keep scrubbing past the visible range. In the lyrics lane, drag either edge of a caption to adjust its timing and right-click a caption to delete it. Use **Undo** or **Redo** above the timeline to step through changes. Use the **Transport** and **Edit** menus for keyboard shortcuts, split, merge, nudge, loop, and tap timing.
 5. Choose a style and export subtitles, a black-background or styled video, or a package with After Effects assets. For a portable SRT round-trip, select **Include project metadata** and keep the companion `.srt.lyric.json` file alongside the SRT.
+
+### Timeline navigation
+
+Scroll over the timeline or use the **Zoom** slider to zoom. Drag the middle of the bar beneath the waveform to pan the view at the same scale. Drag either end of the bar to zoom. When the playhead is outside the visible range, click its arrow on the ruler to return to it.
 
 ### Ad-libs
 

@@ -46,24 +46,28 @@ def _check_wheel_zoom(settings_path):
         timeline.wheelEvent(event)
 
     try:
-        timestamp = timeline._ms(pointer.x())
         initial_span = timeline.span
         wheel(angle=120)
         assert timeline.zoom == window.zoom.value() == 1
         assert 1.24 < initial_span / timeline.span < 1.26
-        assert abs(timeline._ms(pointer.x()) - timestamp) <= 1
-        assert timeline.position < timeline.view_start
+        assert timeline.view_start <= timeline.position <= timeline.view_start + timeline.span
         assert timeline.position == 2_500 and seeks == []
 
         anchored_start = timeline.view_start
         timeline.set_position(2_500)
         assert timeline.view_start == anchored_start
         timeline.set_position(2_501)
-        assert timeline.view_start == 0
+        assert timeline.view_start == anchored_start
 
         wheel(angle=-120)
         assert timeline.zoom == window.zoom.value() == timeline.MIN_ZOOM
         assert timeline.view_start == 0
+        timeline.set_position(60_000)
+        timestamp = timeline._ms(pointer.x())
+        wheel(angle=120)
+        assert abs(timeline._ms(pointer.x()) - timestamp) <= 1
+        assert timeline.view_start <= timeline.position <= timeline.view_start + timeline.span
+        wheel(angle=-120)
         wheel(angle=-120)
         wheel(horizontal=120)
         assert timeline.zoom == timeline.MIN_ZOOM
@@ -89,6 +93,11 @@ def _check_wheel_zoom(settings_path):
         wheel(angle=-120)
         assert timeline.zoom == window.zoom.value() == timeline.MAX_ZOOM - 1
         assert timeline.position == 60_000 and seeks == []
+
+        timeline.set_position(timeline.duration + 1)
+        window.zoom.setValue(6)
+        assert timeline.position == timeline.view_start + timeline.span == timeline.duration
+        assert seeks == []
     finally:
         window.close()
         app.processEvents()

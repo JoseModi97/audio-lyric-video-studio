@@ -4,14 +4,15 @@ from bisect import bisect_right
 from collections.abc import Callable
 from dataclasses import dataclass
 from html import escape
-from math import ceil, floor, log10
+from math import ceil, floor, log10, log2
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QApplication, QSizePolicy, QStyle, QStyledItemDelegate, QWidget
 
 from .desktop_theme import PALETTES, StudioPalette
 from .project import Cue
+from .timeline_navigation import TimelineNavigator
 from .word_markers import clamp_marker_start
 
 
@@ -168,6 +169,8 @@ class Timeline(QWidget):
     WHEEL_UNITS_PER_STEP = 120
     PIXEL_UNITS = 3
     EDGE_TARGET_WIDTH = 7
+    SCRUB_EDGE_WIDTH = 24
+    ZOOM_STEP = 0.325
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -175,6 +178,7 @@ class Timeline(QWidget):
         self.position = 0
         self.view_start = 0
         self.zoom = self.MIN_ZOOM
+        self._visible_span: int | None = None
         self._wheel_units = 0
         self.peaks: list[float] = []
         self.cues: list[Cue] = []
@@ -183,78 +187,189 @@ class Timeline(QWidget):
         self._trim: _CueTrim | None = None
         self._hovered_cue: str | None = None
         self._seeking = False
+        self._scrub_x = 0.0
+        self._scrub_scroll = QTimer(self)
+        self._scrub_scroll.setInterval(25)
+        self._scrub_scroll.timeout.connect(self._scroll_during_scrub)
         self.mark_in: int | None = None
         self.mark_out: int | None = None
         self.palette = PALETTES["Dark"]
-        self.setMinimumHeight(84)
+        self.navigator = TimelineNavigator(self)
+        self.navigator.pan_requested.connect(self.pan_to)
+        self.navigator.zoom_requested.connect(self._set_navigator_range)
+        self._navigator_dragging = False
+        self.navigator.interaction_changed.connect(self._set_navigator_dragging)
+        self.setMinimumHeight(84 + self.navigator.HEIGHT)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName("Audio waveform and cue timeline")
-        self.setToolTip("Scroll to zoom. Drag a lyric edge to trim, or right-click a lyric to delete it. "
-                        "Click or drag the waveform to seek.")
+        self.setToolTip("Drag the ruler or waveform to scrub. Hold near an edge to scroll while scrubbing. "
+                        "Scroll to zoom or drag the navigation bar to pan. "
+                        "Click the Playhead indicator to return to the current time. "
+                        "Drag a lyric edge to trim or right-click a lyric to delete it.")
         self.setMouseTracking(True)
 
     def set_theme(self, palette: StudioPalette):
         self.palette = palette
+        self.navigator.set_theme(palette)
         self.update()
 
     @property
     def span(self) -> int:
         if self.duration <= 0:
             return 1
-        return min(self.duration, max(1, round(self.duration / (2 ** (self.zoom * 0.325)))))
+        if self._visible_span is not None:
+            return min(self.duration, self._visible_span)
+        return self._span_for_zoom(self.zoom)
+
+    def _span_for_zoom(self, zoom: int) -> int:
+        return max(1, round(self.duration / (2 ** (zoom * self.ZOOM_STEP))))
+
+    def _sync_navigator(self):
+        self.navigator.set_view(self.duration, self.view_start, self.span, self.position)
+
+    def _set_navigator_dragging(self, dragging: bool):
+        self._navigator_dragging = dragging
+
+    def pan_to(self, view_start: int):
+        self.view_start = view_start
+        self._clamp_view_start()
+        self._sync_navigator()
+        self.update()
+
+    def _set_navigator_range(self, view_start: int, span: int):
+        if not self.duration or self._seeking or self._trim is not None:
+            return
+        keep_playhead = self._playhead_visible()
+        self._visible_span = max(self._span_for_zoom(self.MAX_ZOOM), min(span, self.duration))
+        self.zoom = round(log2(self.duration / self.span) / self.ZOOM_STEP)
+        self.zoom = max(self.MIN_ZOOM, min(self.MAX_ZOOM, self.zoom))
+        self._wheel_units = 0
+        self._set_zoom_view(view_start, keep_playhead)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.navigator.setGeometry(self.GUTTER, self._track_bottom(), self._track_width(), self.navigator.HEIGHT)
 
     def set_media(self, duration: int, peaks: list[float]):
-        self.duration = max(0, duration)
+        duration = max(0, duration)
+        if duration != self.duration:
+            self._visible_span = None
+        self.duration = duration
+        if duration:
+            self.position = min(self.position, duration)
         self.peaks = peaks
         self._wheel_units = 0
         self._trim = None
         self._hovered_cue = None
-        self._seeking = False
+        self._stop_scrub()
         self._fit_position()
+        self._sync_navigator()
         self.update()
 
     def set_zoom(self, zoom: int, *, anchor: float | None = None):
         zoom = max(self.MIN_ZOOM, min(self.MAX_ZOOM, zoom))
-        if zoom == self.zoom:
+        if zoom == self.zoom and self._visible_span is None:
             return
+        keep_playhead = self._playhead_visible()
         timestamp = self.position if anchor is None else self.view_start + anchor * self.span
         self.zoom = zoom
+        self._visible_span = None
         offset = self.span // 2 if anchor is None else anchor * self.span
-        self.view_start = round(timestamp - offset)
-        self._clamp_view_start()
         if anchor is None or zoom in (self.MIN_ZOOM, self.MAX_ZOOM):
             self._wheel_units = 0
-        self.update()
-        self.zoom_changed.emit(zoom)
+        self._set_zoom_view(round(timestamp - offset), keep_playhead)
+
+    def _set_zoom_view(self, view_start: int, keep_playhead: bool):
+        if keep_playhead:
+            view_start = min(self.position, max(self.position - self.span, view_start))
+        self.pan_to(view_start)
+        self.zoom_changed.emit(self.zoom)
 
     def set_position(self, milliseconds: int):
-        position = max(0, milliseconds)
+        position = max(0, min(milliseconds, self.duration) if self.duration else milliseconds)
         if position != self.position:
             self.position = position
-            if self._trim is None:
+            if self._trim is None and not self._seeking and not self._navigator_dragging:
                 self._fit_position()
+            self._sync_navigator()
         self.update()
 
+    def _playhead_visible(self) -> bool:
+        return self.view_start <= self.position <= self.view_start + self.span
+
+    def reveal_playhead(self):
+        self.pan_to(self.position - self.span // 2)
+
     def _fit_position(self):
-        if self.position < self.view_start or self.position >= self.view_start + self.span:
+        if not self._playhead_visible():
             self.view_start = self.position - self.span // 4
         self._clamp_view_start()
 
     def _clamp_view_start(self):
         self.view_start = max(0, min(self.view_start, self.duration - self.span))
 
+    def _track_width(self) -> int:
+        return max(0, self.width() - self.GUTTER - self.PAD)
+
+    def _track_bottom(self) -> int:
+        return self.height() - self.navigator.HEIGHT
+
     def _x(self, milliseconds: int) -> float:
-        return self.GUTTER + (milliseconds - self.view_start) * (self.width() - self.GUTTER - self.PAD) / self.span
+        return self.GUTTER + (milliseconds - self.view_start) * self._track_width() / self.span
 
     def _ms(self, x: float) -> int:
-        return int(self.view_start + (x - self.GUTTER) * self.span / max(1, self.width() - self.GUTTER - self.PAD))
+        return int(self.view_start + (x - self.GUTTER) * self.span / max(1, self._track_width()))
 
     def _seek(self, x: float):
-        if self.duration and x >= self.GUTTER:
+        if self.duration and self._track_width():
+            x = max(self.GUTTER, min(x, self.GUTTER + self._track_width()))
             self.seek_requested.emit(max(0, min(self.duration, self._ms(x))))
 
+    def _scrub_to(self, x: float):
+        self._scrub_x = x
+        self._seek(x)
+        if self._scrub_pan_step():
+            if not self._scrub_scroll.isActive():
+                self._scrub_scroll.start()
+        else:
+            self._scrub_scroll.stop()
+
+    def _scrub_pan_step(self) -> int:
+        width = self._track_width()
+        edge = min(self.SCRUB_EDGE_WIDTH, width / 3)
+        if not self._seeking or edge == 0:
+            return 0
+        left = self.GUTTER + edge
+        right = self.GUTTER + width - edge
+        if self._scrub_x < left and self.view_start > 0:
+            return -max(1, round(self.span / 35 * min(1, (left - self._scrub_x) / edge)))
+        if self._scrub_x > right and self.view_start + self.span < self.duration:
+            return max(1, round(self.span / 35 * min(1, (self._scrub_x - right) / edge)))
+        return 0
+
+    def _scroll_during_scrub(self):
+        step = self._scrub_pan_step()
+        if step:
+            self.pan_to(self.view_start + step)
+            self._seek(self._scrub_x)
+        else:
+            self._scrub_scroll.stop()
+
+    def _stop_scrub(self):
+        self._seeking = False
+        self._scrub_scroll.stop()
+
     def _lyrics_top(self) -> int:
-        return max(self.RULER_HEIGHT + 24, self.height() - 37)
+        return max(self.RULER_HEIGHT + 24, self._track_bottom() - 37)
+
+    def _playhead_indicator(self) -> tuple[QRectF, str] | None:
+        if not self.duration or self._playhead_visible():
+            return None
+        left = self.position < self.view_start
+        label = "‹ Playhead" if left else "Playhead ›"
+        width = min(self.fontMetrics().horizontalAdvance(label) + 14, self._track_width())
+        x = self.GUTTER if left else self.GUTTER + self._track_width() - width
+        return QRectF(x, 2, width, self.RULER_HEIGHT - 5), label
 
     def _cue_rect(self, start_ms: int, end_ms: int) -> QRectF:
         if end_ms <= self.view_start or start_ms >= self.view_start + self.span:
@@ -281,7 +396,11 @@ class Timeline(QWidget):
 
     def _update_hover(self, point: QPointF):
         cue, edge = self._cue_hit(point)
-        self.setCursor(Qt.CursorShape.SizeHorCursor if edge else Qt.CursorShape.ArrowCursor)
+        indicator = self._playhead_indicator()
+        if indicator and indicator[0].contains(point):
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+        else:
+            self.setCursor(Qt.CursorShape.SizeHorCursor if edge else Qt.CursorShape.ArrowCursor)
         cue_id = cue.id if cue else None
         if self._hovered_cue != cue_id:
             self._hovered_cue = cue_id
@@ -314,14 +433,22 @@ class Timeline(QWidget):
             event.accept()
             return
         if event.button() == Qt.MouseButton.LeftButton:
-            self._seeking = cue is None or edge is None
+            indicator = self._playhead_indicator()
+            if indicator and indicator[0].contains(point):
+                self.reveal_playhead()
+                self._update_hover(point)
+                event.accept()
+                return
             if cue is not None and edge is not None:
                 self._trim = _CueTrim(cue, edge, point.x(), cue.start_ms, cue.end_ms)
                 self._hovered_cue = cue.id
                 self.setCursor(Qt.CursorShape.SizeHorCursor)
                 self.update()
-            else:
-                self._seek(point.x())
+            elif (self.duration and self.GUTTER <= point.x() <= self.GUTTER + self._track_width()
+                  and point.y() < self._track_bottom()):
+                self._seeking = True
+                self._scrub_x = point.x()
+                self._seek(self._scrub_x)
             event.accept()
             return
         super().mousePressEvent(event)
@@ -332,16 +459,24 @@ class Timeline(QWidget):
         if self._trim is not None and dragging:
             self._update_trim(point.x())
         elif self._seeking and dragging:
-            self._seek(point.x())
+            if point.x() != self._scrub_x:
+                self._scrub_to(point.x())
         else:
+            if self._seeking:
+                self._stop_scrub()
             if self._trim is not None:
                 self._trim = None
                 self.update()
             self._update_hover(point)
 
     def mouseReleaseEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton:
-            self._seeking = False
+        if event.button() == Qt.MouseButton.LeftButton and self._seeking:
+            if event.position().x() != self._scrub_x:
+                self._seek(event.position().x())
+            self._stop_scrub()
+            self._update_hover(event.position())
+            event.accept()
+            return
         if event.button() != Qt.MouseButton.LeftButton or self._trim is None:
             super().mouseReleaseEvent(event)
             return
@@ -361,20 +496,36 @@ class Timeline(QWidget):
             self.update()
         super().leaveEvent(event)
 
+    def focusOutEvent(self, event):
+        self._stop_scrub()
+        super().focusOutEvent(event)
+
+    def hideEvent(self, event):
+        self._stop_scrub()
+        super().hideEvent(event)
+
     def wheelEvent(self, event):
-        if self._trim is not None:
+        if self._trim is not None or self._seeking:
             event.accept()
             return
         if event.phase() in (Qt.ScrollPhase.ScrollBegin, Qt.ScrollPhase.ScrollEnd):
             self._wheel_units = 0
         x = event.position().x()
-        track_width = self.width() - self.GUTTER - self.PAD
+        track_width = self._track_width()
         delta = event.angleDelta().y() or self.PIXEL_UNITS * event.pixelDelta().y()
+        horizontal = event.angleDelta().x() or self.PIXEL_UNITS * event.pixelDelta().x()
+        if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+            horizontal = horizontal or delta
+        if self.duration and track_width and self.GUTTER <= x <= self.GUTTER + track_width and horizontal:
+            amount = max(1, round(abs(horizontal) * self.span / (self.WHEEL_UNITS_PER_STEP * 8)))
+            self.pan_to(self.view_start - amount if horizontal > 0 else self.view_start + amount)
+            event.accept()
+            return
         if not self.duration or not delta or track_width <= 0 or not self.GUTTER <= x <= self.GUTTER + track_width:
             event.ignore()
             return
         event.accept()
-        if (delta > 0 and self.zoom == self.MAX_ZOOM) or (delta < 0 and self.zoom == self.MIN_ZOOM):
+        if (delta > 0 and self.span <= self._span_for_zoom(self.MAX_ZOOM)) or (delta < 0 and self.span == self.duration):
             self._wheel_units = 0
             return
         self._wheel_units += delta
@@ -384,7 +535,10 @@ class Timeline(QWidget):
             self.set_zoom(self.zoom + steps, anchor=(x - self.GUTTER) / track_width)
 
     def keyPressEvent(self, event):
-        if event.key() == Qt.Key.Key_Escape and self._trim is not None:
+        if event.key() == Qt.Key.Key_Escape and self._seeking:
+            self._stop_scrub()
+            event.accept()
+        elif event.key() == Qt.Key.Key_Escape and self._trim is not None:
             self._trim = None
             self.update()
             event.accept()
@@ -404,40 +558,49 @@ class Timeline(QWidget):
         ruler_height = self.RULER_HEIGHT
         lyrics_top = self._lyrics_top()
         middle = (ruler_height + lyrics_top) / 2
-        width = self.width() - self.GUTTER - self.PAD
+        width = self._track_width()
+        bottom = self._track_bottom()
         painter.fillRect(QRectF(0, 0, self.GUTTER, self.height()), QColor(palette.panel))
-        painter.fillRect(QRectF(self.GUTTER, lyrics_top, width, self.height() - lyrics_top), QColor(palette.field))
+        painter.fillRect(QRectF(self.GUTTER, lyrics_top, width, bottom - lyrics_top), QColor(palette.field))
         painter.setPen(QColor(palette.muted))
-        for name, top, bottom in (("Audio", ruler_height, lyrics_top), (self.TRACK_TITLE, lyrics_top, self.height())):
-            painter.drawText(QRectF(11, top, self.GUTTER - 16, bottom - top), Qt.AlignmentFlag.AlignVCenter, name)
+        for name, top, end in (("Audio", ruler_height, lyrics_top), (self.TRACK_TITLE, lyrics_top, bottom)):
+            painter.drawText(QRectF(11, top, self.GUTTER - 16, end - top), Qt.AlignmentFlag.AlignVCenter, name)
         painter.setPen(QPen(QColor(palette.rule), 1))
-        for y in (ruler_height, lyrics_top, self.height() - 1):
+        for y in (ruler_height, lyrics_top, bottom - 1):
             painter.drawLine(QPointF(0, y), QPointF(self.width(), y))
-        painter.drawLine(QPointF(self.GUTTER - 1, 0), QPointF(self.GUTTER - 1, self.height()))
-        painter.setClipRect(QRectF(self.GUTTER, 0, width, self.height()))
+        painter.drawLine(QPointF(self.GUTTER - 1, 0), QPointF(self.GUTTER - 1, bottom))
+        painter.setClipRect(QRectF(self.GUTTER, 0, width, bottom))
         if self.mark_in is not None and self.mark_out is not None and self.mark_out > self.mark_in:
             left, right = self._x(self.mark_in), self._x(self.mark_out)
-            painter.fillRect(QRectF(left, ruler_height, right - left, self.height() - ruler_height), QColor(palette.active))
+            painter.fillRect(QRectF(left, ruler_height, right - left, bottom - ruler_height), QColor(palette.active))
         painter.setPen(QPen(QColor(palette.rule), 1))
         painter.drawLine(QPointF(self.GUTTER, middle), QPointF(self.width() - self.PAD, middle))
+        indicator = self._playhead_indicator()
         if self.duration:
-            self._paint_ruler(painter, ruler_height)
+            self._paint_ruler(painter, ruler_height, indicator[0] if indicator else None)
         if self.peaks and self.duration:
             self._paint_waveform(painter, middle, max(5, (lyrics_top - ruler_height - 10) / 2))
         elif self.duration:
             painter.setPen(QColor(palette.muted))
             painter.drawText(self.GUTTER + 12, round(middle - 9), "Waveform loading")
         self._paint_cues(painter)
-        if self.duration:
-            x = self._x(self.position)
+        if indicator:
+            rect, label = indicator
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(palette.accent))
+            painter.drawRoundedRect(rect, 4, 4)
+            painter.setPen(QColor(palette.accent_ink))
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, label)
+        elif self.duration and width > 1:
+            x = min(self._x(self.position), self.GUTTER + width - 1)
             painter.setPen(QPen(QColor(palette.accent), 2))
-            painter.drawLine(QPointF(x, ruler_height - 5), QPointF(x, self.height()))
+            painter.drawLine(QPointF(x, ruler_height - 5), QPointF(x, bottom))
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(QColor(palette.accent))
             painter.drawPolygon(QPolygonF([QPointF(x - 5, ruler_height - 6), QPointF(x + 5, ruler_height - 6), QPointF(x, ruler_height)]))
         painter.end()
 
-    def _paint_ruler(self, painter: QPainter, top: float):
+    def _paint_ruler(self, painter: QPainter, top: float, indicator: QRectF | None):
         count = max(1, (self.width() - self.GUTTER - self.PAD) // 112)
         ideal = self.span / count
         power = 10 ** floor(log10(max(1, ideal)))
@@ -447,12 +610,16 @@ class Timeline(QWidget):
         font = QFont(painter.font())
         font.setFamily("Consolas")
         painter.setFont(font)
+        metrics = painter.fontMetrics()
         for mark in range(first, self.view_start + self.span + 1, step):
             x = self._x(mark)
             painter.setPen(QPen(QColor(self.palette.rule), 1))
-            painter.drawLine(QPointF(x, top - 5), QPointF(x, self.height()))
-            painter.setPen(QColor(self.palette.muted))
-            painter.drawText(QPointF(x + 5, top - 8), timecode(mark))
+            painter.drawLine(QPointF(x, top - 5), QPointF(x, self._track_bottom()))
+            text = timecode(mark)
+            left = x + 5
+            if indicator is None or left >= indicator.right() or left + metrics.horizontalAdvance(text) <= indicator.left():
+                painter.setPen(QColor(self.palette.muted))
+                painter.drawText(QPointF(left, top - 8), text)
         painter.restore()
 
     def _paint_waveform(self, painter: QPainter, middle: float, amplitude: float):
@@ -513,8 +680,9 @@ class MarkerTimeline(Timeline):
         self._marker_drag: _MarkerDrag | None = None
         self.setMinimumHeight(145)
         self.setAccessibleName("Audio waveform and word markers")
-        self.setToolTip("Scroll to zoom. Drag a word marker left or right to change its start time. "
-                        "Click a marker or the waveform to seek.")
+        self.setToolTip("Drag the ruler or waveform to scrub. Hold near an edge to scroll while scrubbing. "
+                        "Scroll to zoom or drag the navigation bar to pan. "
+                        "Click the Playhead indicator to return to the current time. Drag a word marker to retime it.")
 
     def set_media(self, duration: int, peaks: list[float]):
         self._cancel_marker_drag()
@@ -526,7 +694,7 @@ class MarkerTimeline(Timeline):
 
     def _cue_hit(self, point: QPointF) -> tuple[Cue | None, str | None]:
         if not (self.duration and self.GUTTER <= point.x() <= self.width() - self.PAD
-                and point.y() >= self._lyrics_top()):
+                and self._lyrics_top() <= point.y() < self._track_bottom()):
             return None, None
         timestamp = self._ms(point.x())
         marker = min(self.cues, key=lambda cue: abs(cue.start_ms - timestamp), default=None)
@@ -538,7 +706,7 @@ class MarkerTimeline(Timeline):
         point = event.position()
         marker, _ = self._cue_hit(point)
         if marker and event.button() == Qt.MouseButton.LeftButton:
-            self._seeking = False
+            self._stop_scrub()
             self._marker_drag = _MarkerDrag(marker, self.cues.index(marker), point.x(), marker.start_ms)
             self.setFocus(Qt.FocusReason.MouseFocusReason)
             self._update_hover(point)
