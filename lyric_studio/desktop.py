@@ -1286,7 +1286,7 @@ class StudioWindow(QMainWindow):
             return
         dialog = FormDialog("Reference lyrics", self, "Apply")
         dialog.resize(670, 495)
-        hint = label("Paste the lyrics or open a TXT file. Whisper uses the audio to determine timing.", "muted")
+        hint = label("Paste or import the final lyrics. Studio uses Whisper’s audio timings to place the lines.", "muted")
         hint.setWordWrap(True)
         dialog.body.addWidget(hint)
         editor = QPlainTextEdit(self.project.reference_text)
@@ -1385,6 +1385,7 @@ class StudioWindow(QMainWindow):
         if not self._transcription_args or not self._can_process_media():
             return
         args, output, _, marker = self._transcription_args
+        using_reference = "--reference" in args
         try:
             marker.unlink(missing_ok=True)
         except OSError as error:
@@ -1399,10 +1400,17 @@ class StudioWindow(QMainWindow):
                 self._discard_transcription_job()
                 return
             if not cues:
-                self.statusBar().showMessage("Whisper finished. No speech was detected in the audio.", 8500)
+                message = ("Studio couldn’t place the reference lines. Review them in Reference lyrics."
+                           if using_reference else "Whisper finished. No speech was detected in the audio.")
+                self.statusBar().showMessage(message, 8500)
             else:
                 self._set_cues(cues, cues[0].id)
-                self.statusBar().showMessage(f"Transcription ready · {len(cues)} cues", 7000)
+                title = "Reference captions ready" if using_reference else "Transcription ready"
+                review_count = sum(cue.alignment_status == "review" for cue in cues)
+                message = f"{title} · {len(cues)} cues"
+                if review_count:
+                    message += f" · {review_count} to review"
+                self.statusBar().showMessage(message, 9000)
             self._discard_transcription_job()
 
         self._start_job("transcription", args, done, marker=marker)

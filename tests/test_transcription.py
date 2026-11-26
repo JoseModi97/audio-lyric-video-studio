@@ -20,16 +20,13 @@ def heard(start: int, *words: str) -> Cue:
     return Cue(start, timings[-1].end_ms, text, words=timings, detected_text=text)
 
 
-def test_reference_correction_preserves_audio_timing_and_unexpected_words():
+def test_reference_correction_uses_only_supplied_lyrics_at_audio_timings():
     opening = heard(800, "Meet", "me", "at", "nite")
     adlib = heard(4400, "Hey!")
     result = align_reference([opening, adlib], "[Verse]\nMeet me at night!\nAn absent stanza remains untimed")
 
-    assert [cue.text for cue in result] == ["Meet me at night!", "Hey!"]
-    assert [(cue.start_ms, cue.end_ms) for cue in result] == [
-        (opening.start_ms, opening.end_ms),
-        (adlib.start_ms, adlib.end_ms),
-    ]
+    assert [cue.text for cue in result] == ["Meet me at night!"]
+    assert [(cue.start_ms, cue.end_ms) for cue in result] == [(opening.start_ms, opening.end_ms)]
     assert result[0].section == "Verse"
     assert result[0].detected_text == "Meet me at nite"
     assert result[0].reference_text == "Meet me at night!"
@@ -48,7 +45,7 @@ def test_repeated_hooks_align_to_separate_audio_occurrences():
         ("Chorus 2", 8720, "matched"),
     ]
     extra_hook = align_reference([first, second], "Sing my song")
-    assert len(extra_hook) == 2
+    assert len(extra_hook) == 1
     assert any(cue.alignment_status == "review" for cue in extra_hook)
 
 
@@ -64,11 +61,68 @@ def test_mixed_script_reference_preserves_original_spelling():
     assert align_reference([], "Never invent timings") == []
 
 
-def test_reference_choices_do_not_duplicate_a_line_split_by_an_adlib():
+def test_detected_adlib_does_not_split_or_change_the_reference_line():
     result = align_reference([heard(100, "Look", "up", "yeah", "at", "stars")], "Look up at stars")
 
-    assert [cue.text for cue in result] == ["Look up", "yeah", "at stars"]
-    assert [cue.reference_text for cue in result] == ["Look up", "", "at stars"]
+    assert [cue.text for cue in result] == ["Look up at stars"]
+    assert result[0].reference_text == "Look up at stars"
+    assert result[0].detected_text == "Look up yeah at stars"
+    assert result[0].alignment_status == "review"
+
+
+def test_anchored_line_uses_unmatched_authored_word_and_exact_punctuation():
+    source = heard(1200, "meet", "me", "after", "the", "cafe")
+    official = "“Meet me by the Café!”"
+
+    cue, = align_reference([source], official)
+
+    assert cue.text == cue.reference_text == official
+    assert cue.detected_text == "meet me after the cafe"
+    assert cue.unmatched_reference == ["by"]
+    assert cue.alignment_status == "review"
+    assert [(word.start_ms, word.end_ms) for word in cue.words] == [
+        (word.start_ms, word.end_ms) for index, word in enumerate(source.words) if index != 2
+    ]
+
+
+def test_misheard_edge_words_extend_to_neighboring_detected_times_for_review():
+    source = heard(500, "Early", "quiet", "voices", "hold", "late")
+    next_line = heard(4300, "First", "light")
+    result = align_reference([source, next_line], "Soft quiet voices hold deep.\nFirst light.")
+
+    assert [cue.text for cue in result] == ["Soft quiet voices hold deep.", "First light."]
+    first = result[0]
+    assert (first.start_ms, first.end_ms) == (source.start_ms, source.end_ms)
+    assert first.detected_text == source.detected_text
+    assert [word.text for word in first.words] == ["quiet", "voices", "hold"]
+    assert first.alignment_status == "review"
+    assert first.end_ms < result[1].start_ms
+
+
+def test_bracketed_reference_line_uses_a_distinct_detected_segment_for_review():
+    source = [heard(800, "Morning", "comes"), heard(3300, "wake", "it", "fire"), heard(6500, "Final", "refrain")]
+    result = align_reference(source, "Morning comes!\nTake this higher.\nFinal refrain.")
+
+    assert [cue.text for cue in result] == ["Morning comes!", "Take this higher.", "Final refrain."]
+    assert [(cue.start_ms, cue.end_ms) for cue in result] == [(cue.start_ms, cue.end_ms) for cue in source]
+    assert result[1].alignment_status == "review"
+    assert result[1].words == []
+
+
+def test_unrelated_detected_text_does_not_become_final_in_reference_mode():
+    source = [heard(800, "Hello", "world")]
+    assert align_reference(source, "Bright sunshine") == []
+    assert align_reference(source, "[Verse]") == []
+    assert align_reference(source, " \t ") == source
+
+
+def test_segment_timestamps_are_used_when_word_timestamps_are_unavailable():
+    source = Cue(1800, 4000, "Hello world", confidence=0.99, detected_text="Hello world")
+    cue, = align_reference([source], "Hello, WORLD!")
+
+    assert (cue.start_ms, cue.end_ms, cue.text) == (1800, 4000, "Hello, WORLD!")
+    assert cue.detected_text == source.detected_text
+    assert cue.words == []
 
 
 def test_checkpoint_resumes_and_complete_cache_reuses_audio_evidence(tmp_path, monkeypatch):

@@ -29,7 +29,8 @@ class ReferenceLine:
 @dataclass(frozen=True)
 class HeardWord:
     timing: WordTiming
-    cue_index: int
+    segment_index: int
+    has_word_timing: bool
 
 
 _APOSTROPHES = "'’ʼ"
@@ -243,11 +244,152 @@ def _confidence(words: list[WordTiming]) -> float | None:
     return round(sum(values) / len(values), 3) if values else None
 
 
+def _has_line_anchor(line: ReferenceLine, matches: dict[int, list[tuple[int, int]]]) -> bool:
+    positions = {position for pairs in matches.values() for position, _ in pairs}
+    return len(positions) >= 2 or any(
+        score >= 85 and (len(line.tokens) <= 2 or len(line.tokens[position].key) >= 4)
+        for pairs in matches.values() for position, score in pairs
+    )
+
+
+def _infer_regions(
+    lines: list[ReferenceLine], words: list[HeardWord], anchored: dict[int, tuple[int, int]],
+) -> dict[int, tuple[int, int, float]]:
+    """Place a single missing line on an observed segment between reliable anchors."""
+    inferred = {}
+    ordered = sorted(anchored)
+    for previous, following in zip(ordered, ordered[1:]):
+        if following != previous + 2:
+            continue
+        first, last = anchored[previous][1] + 1, anchored[following][0] - 1
+        if last < first:
+            continue
+        region = words[first:last + 1]
+        segment = region[0].segment_index
+        if segment in {words[first - 1].segment_index, words[last + 1].segment_index} or any(
+            word.segment_index != segment for word in region
+        ):
+            continue
+        source = [token.key for word in region for token in _tokens(word.timing.text)]
+        target = [token.key for token in lines[previous + 1].tokens]
+        if abs(len(source) - len(target)) > max(1, len(target) // 3):
+            continue
+        similarity = SequenceMatcher(None, " ".join(source), " ".join(target), autojunk=False).ratio()
+        if similarity >= 0.50:
+            inferred[previous + 1] = (first, last, round(similarity, 3))
+    return inferred
+
+
+def _extend_edge(
+    words: list[HeardWord], anchor: int, stop: int, step: int, missing: int, neighbor_time: int,
+) -> int:
+    """Use nearby detected words in the anchor's segment to cover missing edge wording."""
+    original = words[anchor]
+    edge = anchor
+    for index in range(anchor + step, stop, step):
+        if not missing:
+            break
+        observed = words[index]
+        timing = observed.timing
+        token_count = len(_tokens(timing.text))
+        if observed.segment_index != original.segment_index or not 0 < token_count <= missing:
+            break
+        if step < 0:
+            gap = words[edge].timing.start_ms - timing.end_ms
+            expansion = original.timing.start_ms - timing.start_ms
+            overlaps = timing.start_ms < neighbor_time
+        else:
+            gap = timing.start_ms - words[edge].timing.end_ms
+            expansion = timing.end_ms - original.timing.end_ms
+            overlaps = timing.end_ms > neighbor_time
+        if gap > 500 or expansion > 1500 or overlaps:
+            break
+        edge = index
+        missing -= token_count
+    return edge
+
+
+def _extend_regions(
+    lines: list[ReferenceLine], words: list[HeardWord], regions: dict[int, tuple[int, int]],
+    matches: dict[int, dict[int, list[tuple[int, int]]]],
+) -> dict[int, tuple[int, int]]:
+    expanded = regions.copy()
+    ordered = sorted(regions)
+    for offset, line_index in enumerate(ordered):
+        line_matches = matches.get(line_index)
+        if not line_matches:
+            continue
+        first, last = regions[line_index]
+        previous = expanded[ordered[offset - 1]] if offset else None
+        following = regions[ordered[offset + 1]] if offset + 1 < len(ordered) else None
+        positions = [position for pairs in line_matches.values() for position, _ in pairs]
+        earliest = max(word.timing.end_ms for word in words[previous[0]:previous[1] + 1]) if previous else 0
+        latest = words[following[0]].timing.start_ms if following else words[-1].timing.end_ms
+        first = _extend_edge(words, first, previous[1] if previous else -1, -1, min(positions), earliest)
+        last = _extend_edge(words, last, following[0] if following else len(words), 1,
+                            len(lines[line_index].tokens) - max(positions) - 1, latest)
+        expanded[line_index] = first, last
+    return expanded
+
+
+def _line_cue(
+    line: ReferenceLine, region: list[HeardWord], matches: dict[int, list[tuple[int, int]]],
+    first: int, ambiguous: bool, inferred_confidence: float | None,
+) -> Cue:
+    highlighted = []
+    checked = []
+    placed = set()
+    weak_match = False
+    for index, heard_word in enumerate(region, start=first):
+        timing = heard_word.timing
+        if pairs := matches.get(index):
+            score = min(score for _, score in pairs) / _SCORE_SCALE
+            positions = sorted(position for position, _ in pairs)
+            placed.update(positions)
+            complete_word = len(positions) == len(_tokens(timing.text))
+            weak_match = weak_match or not complete_word or score < 0.90 or (
+                timing.confidence is not None and timing.confidence < 0.60
+            )
+            confidence = min(timing.confidence, score) if timing.confidence is not None else score
+            timing = replace(timing, text=_display_selection(line, positions), confidence=confidence)
+            if (
+                heard_word.has_word_timing and score >= 0.77 and complete_word
+                and positions[-1] - positions[0] + 1 == len(positions)
+            ):
+                highlighted.append(timing)
+            checked.append(timing)
+
+    missing = [position for position in range(len(line.tokens)) if position not in placed]
+    confidence = inferred_confidence if inferred_confidence is not None else _confidence(checked)
+    if confidence is not None and placed:
+        confidence = round(confidence * len(placed) / len(line.tokens), 3)
+    extra_audio = any(_tokens(word.timing.text) for index, word in enumerate(region, start=first) if index not in matches)
+    pause = any(
+        following.timing.start_ms - previous.timing.end_ms > 1200 for previous, following in zip(region, region[1:])
+    )
+    review = bool(missing) or ambiguous or extra_audio or pause or weak_match
+    start_ms = region[0].timing.start_ms
+    return Cue(
+        start_ms=start_ms,
+        end_ms=max(start_ms + 1, max(word.timing.end_ms for word in region)),
+        text=line.text,
+        words=highlighted,
+        confidence=confidence,
+        detected_text=_join_words([word.timing.text for word in region]),
+        reference_text=line.text,
+        alignment_status="review" if review else "matched",
+        section=line.section,
+        unmatched_reference=[_display_selection(line, missing)] if missing else [],
+    )
+
+
 def align_reference(detected: list[Cue], reference: str) -> list[Cue]:
-    """Return edited suggestions, preserving all detected timestamps and unmatched wording."""
+    """Time exact reference lines from observed audio and retain disagreements for review."""
+    if not reference.strip():
+        return detected
     lines = _reference_lines(reference)
     if not detected or not lines:
-        return detected
+        return []
 
     reference_keys = []
     reference_indices = []
@@ -258,128 +400,54 @@ def align_reference(detected: list[Cue], reference: str) -> list[Cue]:
     heard_keys: list[str] = []
     token_owners: list[int] = []
     heard_words: list[HeardWord] = []
-    untimed: list[Cue] = []
     for cue_index, cue in enumerate(detected):
-        if not cue.words:
-            untimed.append(cue)
-            continue
-        for word in cue.words:
+        words = cue.words or [WordTiming(cue.start_ms, cue.end_ms, cue.detected_text or cue.text, cue.confidence)]
+        for word in words:
             keys = [token.key for token in _tokens(word.text)]
             heard_keys.extend(keys)
             token_owners.extend([len(heard_words)] * len(keys))
-            heard_words.append(HeardWord(word, cue_index))
+            heard_words.append(HeardWord(word, cue_index, bool(cue.words)))
     matches = _sequence_matches(heard_keys, reference_keys)
     by_word: dict[int, list[tuple[int, int, int]]] = defaultdict(list)
-    line_support: Counter[int] = Counter()
     for heard_index, reference_index, score in matches:
         line_index, position = reference_indices[reference_index]
         by_word[token_owners[heard_index]].append((line_index, position, score))
-        if score >= 85:
-            line_support[line_index] += 1
 
+    line_matches: dict[int, dict[int, list[tuple[int, int]]]] = defaultdict(dict)
+    for word_index, pairs in by_word.items():
+        line_index = pairs[0][0]
+        if all(line == line_index for line, _, _ in pairs):
+            line_matches[line_index][word_index] = [(position, score) for _, position, score in pairs]
+    anchored = {
+        index: (min(anchors), max(anchors)) for index, anchors in line_matches.items()
+        if _has_line_anchor(lines[index], anchors)
+    }
+    inferred = _infer_regions(lines, heard_words, anchored)
+    matches_for_anchored = {index: line_matches[index] for index in anchored}
+    regions = _extend_regions(lines, heard_words, anchored | {
+        index: (first, last) for index, (first, last, _) in inferred.items()
+    }, matches_for_anchored)
     ambiguous = _ambiguous_lines(lines, heard_keys)
-    line_positions: dict[int, set[int]] = defaultdict(set)
-    grouped: list[tuple[int | None, list[tuple[HeardWord, list[int], int]]]] = []
-    for index, word in enumerate(heard_words):
-        hits = by_word[index]
-        lines_hit = {line for line, _, _ in hits}
-        line_index = next(iter(lines_hit)) if len(lines_hit) == 1 else None
-        positions = [position for _, position, _ in hits] if line_index is not None else []
-        score = min((score for _, _, score in hits), default=0)
-        previous = grouped[-1][1][-1][0] if grouped else None
-        new_group = (
-            previous is None
-            or grouped[-1][0] != line_index
-            or word.timing.start_ms - previous.timing.end_ms > 1200
-            or (line_index is None and previous.cue_index != word.cue_index)
-        )
-        if new_group:
-            grouped.append((line_index, []))
-        grouped[-1][1].append((word, positions, score))
-
-    result: list[Cue] = []
-    cue_indices_by_line: dict[int, list[int]] = defaultdict(list)
-    for line_index, group in grouped:
-        first_word = group[0][0]
-        detected_text = _join_words([word.timing.text for word, _, _ in group])
-        if not detected_text:
-            continue
-        line = lines[line_index] if line_index is not None else None
-        paired_positions = sorted({position for _, positions, _ in group for position in positions})
-        reference_text = _display_selection(line, paired_positions) if line is not None else ""
-        confirmed_words = []
-        accepted_positions = []
-        rejected = False
-        for heard_word, positions, score in group:
-            timing = heard_word.timing
-            if line is not None and positions:
-                required = 77 if line_support[line_index] >= 2 else 90
-                if score >= required and len(positions) == len(_tokens(timing.text)):
-                    replacement = _display_selection(line, positions)
-                    match_confidence = score / _SCORE_SCALE
-                    timing = replace(
-                        timing,
-                        text=replacement,
-                        confidence=min(timing.confidence, match_confidence)
-                        if timing.confidence is not None
-                        else match_confidence,
-                    )
-                    accepted_positions.extend(positions)
-                else:
-                    rejected = True
-            confirmed_words.append(timing)
-
-        if line is not None and len(accepted_positions) == len(line.tokens):
-            final_text = line.text
-        elif line is not None and len(accepted_positions) == sum(len(positions) for _, positions, _ in group):
-            final_text = _display_selection(line, accepted_positions)
-        else:
-            final_text = _join_words([word.text for word in confirmed_words])
-        confidence = _confidence(confirmed_words)
-        review = rejected or line_index in ambiguous or any(
-            word.confidence is not None and word.confidence < 0.60 for word in confirmed_words
-        )
-        if line_index is not None:
-            line_positions[line_index].update(accepted_positions)
-            cue_indices_by_line[line_index].append(len(result))
-        start_ms = first_word.timing.start_ms
-        end_ms = max(word.timing.end_ms for word, _, _ in group)
-        result.append(
-            Cue(
-                start_ms=start_ms,
-                end_ms=max(start_ms + 1, end_ms),
-                text=final_text,
-                words=confirmed_words,
-                confidence=confidence,
-                detected_text=detected_text,
-                reference_text=reference_text,
-                alignment_status="review" if review else ("matched" if line is not None else "detected"),
-                section=line.section if line is not None else detected[first_word.cue_index].section,
-            )
+    placed: dict[int, Cue] = {}
+    for index, (first, last) in regions.items():
+        placed[index] = _line_cue(
+            lines[index], heard_words[first:last + 1], matches_for_anchored.get(index, {}), first, index in ambiguous,
+            inferred[index][2] if index in inferred else None,
         )
 
-    if not result:
-        result = untimed
-        untimed = []
-    if not result:
-        return detected
+    if not placed:
+        return []
     for line_index, line in enumerate(lines):
-        matching_positions = line_positions[line_index]
-        missing = [position for position in range(len(line.tokens)) if position not in matching_positions]
-        if not missing:
+        if line_index in placed:
             continue
-        if cue_indices_by_line:
-            nearest = min(cue_indices_by_line, key=lambda index: (abs(index - line_index), index))
-            cue_index = cue_indices_by_line[nearest][0]
-        else:
-            cue_index = 0
-        cue = result[cue_index]
-        result[cue_index] = replace(
+        nearest = min(placed, key=lambda index: (abs(index - line_index), index))
+        cue = placed[nearest]
+        placed[nearest] = replace(
             cue,
             alignment_status="review",
-            unmatched_reference=[*cue.unmatched_reference, _display_selection(line, missing)],
+            unmatched_reference=[*cue.unmatched_reference, line.text],
         )
-    return sorted([*result, *untimed], key=lambda cue: (cue.start_ms, cue.end_ms))
+    return sorted(placed.values(), key=lambda cue: (cue.start_ms, cue.end_ms))
 
 
 def _join_words(words: list[str]) -> str:

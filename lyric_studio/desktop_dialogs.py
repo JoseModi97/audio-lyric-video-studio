@@ -125,7 +125,7 @@ class TranscriptionDialog(FormDialog):
         )
         self.language = QLineEdit(settings.get("language", ""))
         self.language.setPlaceholderText("Automatic detection")
-        self.reference = QCheckBox("Use reference lyrics for wording")
+        self.reference = QCheckBox("Use reference lyrics as final captions")
         self.reference.setChecked(has_reference)
         self.reference.setEnabled(has_reference)
         self.model_dir = QLineEdit(settings.get("model_dir", ""))

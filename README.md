@@ -6,7 +6,7 @@ Build timed subtitles and lyric videos on Windows. The core workflow uses local 
 
 1. Install the Windows x64 MSI from `release/` and open **Audio & Lyric Video Studio** from the Start menu.
 2. Create a project and choose a local audio file or a video containing audio. Keep the original in place or use **Relink Media** if it moves. The project keeps its edits, cue history, and cache in a separate folder.
-3. Paste or import reference lyrics, import existing SRT/VTT timings, or run automatic transcription. A lyric reference corrects wording against speech timings from Whisper. Review the detected text, matched reference text, and unmatched words before accepting corrections.
+3. Paste or import reference lyrics, import existing SRT/VTT timings, or run automatic transcription. With **Use reference lyrics as final captions** selected, Studio puts your wording into the timed captions from Whisper’s audio evidence. Review cues marked **Review** for uncertain placement and check their **Unmatched** details for words without individual timing or lines Studio could not place.
 4. Play and scrub the waveform. Select cues to edit their wording or move timing to the playhead. Use the **Transport** and **Cues** menus for keyboard shortcuts, split, merge, nudge, loop, and tap timing.
 5. Choose a style and export subtitles, a black-background or styled video, or a package with After Effects assets. For a portable SRT round-trip, select **Include project metadata** and keep the companion `.srt.lyric.json` file alongside the SRT.
 

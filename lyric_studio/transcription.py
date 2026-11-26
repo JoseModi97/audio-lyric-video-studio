@@ -439,11 +439,11 @@ def transcribe(
 
     _check_cancelled(cancelled)
     if reference.strip():
-        _emit(progress, "aligning", 0.94, "Comparing reference wording with audio-derived timestamps.")
+        _emit(progress, "aligning", 0.94, "Placing the supplied lyrics using audio-derived timestamps.")
         cues = align_reference(cues, reference)
     _check_cancelled(cancelled)
     if not cues and reference.strip():
-        message = "No reliable speech timings were detected. The reference lyrics remain untimed."
+        message = "No reference lines could be placed using the detected speech."
     else:
         message = "Local transcription complete."
     _emit(progress, "complete", 1.0, message, cues=len(cues))

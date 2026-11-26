@@ -5,7 +5,7 @@ param(
     [Parameter(Mandatory)] [string] $WixDll,
     [Parameter(Mandatory)] [string] $FfmpegDirectory,
     [Parameter(Mandatory)] [string] $ModelDirectory,
-    [ValidatePattern('^\d+\.\d+\.\d+$')] [string] $ProductVersion = '0.1.0',
+    [ValidatePattern('^\d+\.\d+\.\d+$')] [string] $ProductVersion = '0.1.1',
     [string] $OutputDirectory
 )
 
