@@ -2,6 +2,13 @@
 
 Git tags use the form `vMAJOR.MINOR.PATCH`. Keep the Python package version and the Windows installer version aligned with the tag for each new release.
 
+## 0.1.13
+
+- Drag word markers on the waveform to adjust their timing with Undo and Redo.
+- Edit and add words beside the preview in Word captions mode, or start a new line caption from the same view.
+- Check ambiguous repeated opening words against a short audio segment before generating word captions.
+- An Ad-libs toggle controls detection and display in the preview and styled video. It starts off so the reference captions take precedence.
+
 ## 0.1.12
 
 - Uninstall removes Studio preferences and recent-project history. Upgrades preserve preferences.
@@ -32,6 +39,7 @@ The [SHA-256 manifest](packaging/release-checksums.sha256) records the verified 
 
 | Version | Installer format | Source tag |
 | --- | --- | --- |
+| 0.1.13 | Setup EXE | `v0.1.13` |
 | 0.1.12 | Setup EXE | `v0.1.12` |
 | 0.1.11 | Setup EXE | `v0.1.11` |
 | 0.1.10 | Setup EXE | `v0.1.10` |

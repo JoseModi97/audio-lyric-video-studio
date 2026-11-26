@@ -1,6 +1,6 @@
 """Workspace for the spoken words and their marker times."""
 
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable
 from dataclasses import replace
 from decimal import Decimal, InvalidOperation
@@ -8,7 +8,7 @@ from decimal import Decimal, InvalidOperation
 from PySide6.QtCore import QRect, Qt, Signal
 from PySide6.QtGui import QFont, QPalette
 from PySide6.QtWidgets import (
-    QAbstractItemView, QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel,
+    QAbstractItemView, QBoxLayout, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel,
     QLineEdit, QPushButton, QStyledItemDelegate, QTableWidget, QTableWidgetItem,
     QVBoxLayout, QWidget,
 )
@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
 from .desktop_theme import StudioPalette
 from .desktop_transport import TransportButton
 from .project import HISTORY_LIMIT, Cue, _parse_time, format_time
-from .word_markers import normalize_word_markers
+from .word_markers import clamp_marker_start, normalize_word_markers
 
 
 def _marker_start(text: str) -> int:
@@ -91,6 +91,7 @@ class WordMarkerEditor(QWidget):
         parent=None,
         *,
         stop: Callable[[], None],
+        add_caption: Callable[[], None] | None = None,
     ):
         super().__init__(parent)
         self._generated: list[Cue] = []
@@ -104,6 +105,7 @@ class WordMarkerEditor(QWidget):
         self._undo: list[list[Cue] | None] = []
         self._redo: list[list[Cue] | None] = []
         self._adding = False
+        self._compact = False
         self.timeline_widget: QWidget | None = None
 
         layout = QVBoxLayout(self)
@@ -118,12 +120,18 @@ class WordMarkerEditor(QWidget):
         self.stop_button = TransportButton('stop', stop)
         timeline_header.addWidget(self.stop_button)
         layout.addWidget(timeline)
+        self._timeline_panel = timeline
 
-        content = QHBoxLayout()
-        content.setSpacing(15)
+        self._content = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self._content.setSpacing(15)
         markers, marker_layout, marker_header = _section('Word markers')
         self.count = QLabel(objectName='muted')
         marker_header.addWidget(self.count)
+        self.add_caption_button = _button('Add caption…', add_caption) if add_caption is not None else None
+        if self.add_caption_button is not None:
+            self.add_caption_button.setToolTip('Open Line captions and add a caption at the playhead.')
+            self.add_caption_button.hide()
+            marker_header.addWidget(self.add_caption_button)
         self.table = QTableWidget(0, 3, markers)
         self.table.setObjectName('cueTable')
         self.table.setAccessibleName('Word markers')
@@ -141,6 +149,7 @@ class WordMarkerEditor(QWidget):
         self._marker_delegate = _MarkerDelegate(self.table)
         self.table.setItemDelegate(self._marker_delegate)
         self.table.currentCellChanged.connect(self._selection_changed)
+        self.table.cellClicked.connect(self._click_word)
         self.table.cellDoubleClicked.connect(lambda row, column: self._jump())
         marker_layout.addWidget(self.table, 1)
         list_actions = QHBoxLayout()
@@ -154,40 +163,50 @@ class WordMarkerEditor(QWidget):
         self.reset_button = _button('Reset from captions', self._reset)
         list_actions.addWidget(self.reset_button)
         marker_layout.addLayout(list_actions)
-        content.addWidget(markers, 1)
+        self._content.addWidget(markers, 1)
 
         inspector, inspector_layout, _ = _section('Edit marker')
+        self._inspector = inspector
+        self._inspector_default_width = inspector.maximumWidth()
         inspector.setMaximumWidth(370)
-        fields = QFormLayout()
+        self._fields = QGridLayout()
         self.time_edit = QLineEdit()
         self.time_edit.setToolTip('Enter HH:MM:SS.mmm or seconds.')
         self.word_edit = QLineEdit()
-        fields.addRow('Start time', self.time_edit)
-        fields.addRow('Word', self.word_edit)
-        inspector_layout.addLayout(fields)
-        seek_actions = QHBoxLayout()
+        time_label = QLabel('Start time')
+        time_label.setBuddy(self.time_edit)
+        self._word_label = QLabel('Word')
+        self._word_label.setBuddy(self.word_edit)
+        self._fields.addWidget(time_label, 0, 0)
+        self._fields.addWidget(self.time_edit, 0, 1)
+        self._fields.addWidget(self._word_label, 1, 0)
+        self._fields.addWidget(self.word_edit, 1, 1)
+        self._fields.setColumnStretch(1, 1)
+        inspector_layout.addLayout(self._fields)
+        self._seek_actions = QHBoxLayout()
         self.jump_button = _button('Jump to marker', self._jump)
-        seek_actions.addWidget(self.jump_button)
+        self._seek_actions.addWidget(self.jump_button)
         self.set_time_button = _button('Use playhead time', self._set_time)
-        seek_actions.addWidget(self.set_time_button)
-        inspector_layout.addLayout(seek_actions)
-        edit_actions = QHBoxLayout()
+        self._seek_actions.addWidget(self.set_time_button)
+        inspector_layout.addLayout(self._seek_actions)
+        self._edit_actions = QHBoxLayout()
         self.delete_button = _button('Delete', self._delete)
-        edit_actions.addWidget(self.delete_button)
-        edit_actions.addStretch(1)
+        self._edit_actions.addWidget(self.delete_button)
+        self._edit_actions.addStretch(1)
         self.cancel_button = _button('Cancel', self._selection_changed)
-        edit_actions.addWidget(self.cancel_button)
+        self._edit_actions.addWidget(self.cancel_button)
         self.save_button = _button('Save marker', self._save, primary=True)
-        edit_actions.addWidget(self.save_button)
-        inspector_layout.addLayout(edit_actions)
+        self._edit_actions.addWidget(self.save_button)
+        inspector_layout.addLayout(self._edit_actions)
         self.error = QLabel()
         self.error.setWordWrap(True)
         self.error.hide()
         inspector_layout.addWidget(self.error)
         inspector_layout.addStretch(1)
-        inspector_layout.addWidget(_button('Export audio and lyrics…', export))
-        content.addWidget(inspector)
-        layout.addLayout(content, 1)
+        self._export_button = _button('Export audio and lyrics…', export)
+        inspector_layout.addWidget(self._export_button)
+        self._content.addWidget(inspector)
+        layout.addLayout(self._content, 1)
 
         for field in (self.time_edit, self.word_edit):
             field.returnPressed.connect(self._save)
@@ -196,11 +215,32 @@ class WordMarkerEditor(QWidget):
         self.set_position(self._position_ms)
 
     def set_timeline_widget(self, widget: QWidget):
-        if self.timeline_widget is not None:
+        if self.timeline_widget is not None and self.timeline_widget is not widget:
             self.timeline_layout.removeWidget(self.timeline_widget)
             self.timeline_widget.setParent(None)
         self.timeline_widget = widget
         self.timeline_layout.addWidget(widget)
+
+    def set_compact(self, compact: bool):
+        self._compact = compact
+        self._timeline_panel.setVisible(not compact)
+        self._content.setDirection(QBoxLayout.Direction.TopToBottom if compact else QBoxLayout.Direction.LeftToRight)
+        self._inspector.setMaximumWidth(self._inspector_default_width if compact else 370)
+        if compact:
+            self._fields.addWidget(self._word_label, 0, 2)
+            self._fields.addWidget(self.word_edit, 0, 3)
+            self._edit_actions.insertWidget(1, self.set_time_button)
+        else:
+            self._fields.addWidget(self._word_label, 1, 0)
+            self._fields.addWidget(self.word_edit, 1, 1)
+            self._seek_actions.addWidget(self.set_time_button)
+        self._fields.setColumnStretch(3, int(compact))
+        self.add_button.setText('Add word' if compact else 'Add at playhead')
+        if self.add_caption_button is not None:
+            self.add_caption_button.setVisible(compact)
+        for control in (self.undo_button, self.redo_button, self.jump_button, self._export_button):
+            control.setVisible(not compact)
+        self._update_actions()
 
     def set_position(self, milliseconds: int):
         self._position_ms = milliseconds
@@ -256,6 +296,16 @@ class WordMarkerEditor(QWidget):
         if row is not None:
             self.table.setCurrentCell(row, 0)
             self.table.scrollToItem(self.table.item(row, 0))
+
+    def navigate(self, direction: int):
+        if direction > 0:
+            row = bisect_right(self._starts, self._position_ms)
+        else:
+            row = bisect_left(self._starts, self._position_ms) - 1
+        if 0 <= row < len(self._track):
+            marker = self._track[row]
+            self.select_marker(marker.id)
+            self._seek(marker.start_ms)
 
     def _show_track(self, custom: list[Cue] | None, selected_id: str | None = None):
         self._custom = list(custom) if custom is not None else None
@@ -334,7 +384,10 @@ class WordMarkerEditor(QWidget):
         for control in (self.time_edit, self.word_edit, self.set_time_button, self.save_button):
             control.setEnabled(selected or self._adding)
         self.cancel_button.setVisible(self._adding)
-        self.save_button.setText('Add marker' if self._adding else 'Save marker')
+        if self._compact:
+            self.save_button.setText('Add word' if self._adding else 'Save word')
+        else:
+            self.save_button.setText('Add marker' if self._adding else 'Save marker')
 
     def _clear_error(self, *_):
         self.error.hide()
@@ -358,6 +411,10 @@ class WordMarkerEditor(QWidget):
         if marker := self._selected_marker():
             self._seek(marker.start_ms)
 
+    def _click_word(self, *_):
+        if self._compact:
+            self._jump()
+
     def _commit(self, markers: list[Cue], selected_id: str | None = None):
         try:
             edited = normalize_word_markers(markers, duration_ms=self._duration_ms)
@@ -366,6 +423,22 @@ class WordMarkerEditor(QWidget):
             self.error.show()
             return
         self._replace_track(edited, selected_id)
+
+    def move_marker(self, marker_id: str, start_ms: int):
+        for index, marker in enumerate(self._track):
+            if marker.id == marker_id:
+                start = clamp_marker_start(self._track, index, start_ms, self._duration_ms)
+                self._edit_marker(marker, start, marker.text)
+                return
+
+    def _edit_marker(self, previous: Cue, start_ms: int, text: str):
+        if start_ms == previous.start_ms and text == previous.text:
+            return
+        marker = replace(
+            previous, start_ms=start_ms, end_ms=start_ms + previous.end_ms - previous.start_ms,
+            text=text, alignment_status='manual',
+        )
+        self._commit([marker if other.id == marker.id else other for other in self._track], marker.id)
 
     def _save(self):
         if not self.save_button.isEnabled():
@@ -381,13 +454,7 @@ class WordMarkerEditor(QWidget):
             marker = Cue(start, start + 200, text, alignment_status='manual')
             self._commit([*self._track, marker], marker.id)
         elif previous := self._selected_marker():
-            if start == previous.start_ms and text == previous.text:
-                return
-            marker = replace(
-                previous, start_ms=start, end_ms=start + previous.end_ms - previous.start_ms,
-                text=text, alignment_status='manual',
-            )
-            self._commit([marker if other.id == marker.id else other for other in self._track], marker.id)
+            self._edit_marker(previous, start, text)
 
     def _delete(self):
         if marker := self._selected_marker():

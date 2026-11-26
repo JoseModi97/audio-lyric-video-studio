@@ -65,6 +65,21 @@ def test_word_captions_keep_reference_occurrence_when_case_changes():
     assert words[1].confidence is None
 
 
+def test_word_captions_space_a_missed_opening_repeat_after_the_first_onset():
+    text = 'Hey, hey! Now, lights!'
+    line = Cue(0, 1800, text, reference_text=text, alignment_status='review', words=[
+        WordTiming(0, 520, 'Hey', 0.28, reference_index=1),
+        WordTiming(1500, 1800, 'lights', 0.95, reference_index=3),
+    ])
+
+    words = word_captions([line])
+    assert ranges(words) == [
+        ('Hey', 0, 520), ('hey', 520, 1010), ('Now', 1010, 1500), ('lights', 1500, 1800),
+    ]
+    assert words[1].alignment_status == words[2].alignment_status == 'estimated'
+    assert words[3].confidence == 0.95
+
+
 def test_word_captions_adjust_estimate_instead_of_moving_a_colliding_measured_onset():
     line = Cue(100, 700, 'after rain', alignment_status='matched', words=[
         WordTiming(100, 250, 'after', 0.97),

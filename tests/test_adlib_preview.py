@@ -9,11 +9,12 @@ import pytest
 
 
 @pytest.mark.parametrize('use_reference', [False, True])
-def test_transcription_updates_overlaps_in_the_existing_preview(tmp_path, use_reference):
+@pytest.mark.parametrize('show_adlibs', [False, True])
+def test_adlib_toggle_controls_detection_and_preview(tmp_path, use_reference, show_adlibs):
     completed = subprocess.run(
         [sys.executable, '-B', '-c',
-         'import runpy, sys; runpy.run_path(sys.argv[1])["_exercise"](sys.argv[2], sys.argv[3] == "True")',
-         str(Path(__file__).resolve()), str(tmp_path), str(use_reference)],
+         'import runpy, sys; runpy.run_path(sys.argv[1])["_exercise"](sys.argv[2], sys.argv[3] == "True", sys.argv[4] == "True")',
+         str(Path(__file__).resolve()), str(tmp_path), str(use_reference), str(show_adlibs)],
         cwd=Path(__file__).resolve().parents[1],
         env=os.environ | {'QT_QPA_PLATFORM': 'offscreen'},
         stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30,
@@ -21,7 +22,7 @@ def test_transcription_updates_overlaps_in_the_existing_preview(tmp_path, use_re
     assert completed.returncode == 0, completed.stdout + completed.stderr
 
 
-def _exercise(directory, use_reference):
+def _exercise(directory, use_reference, show_adlibs):
     from types import SimpleNamespace
     from unittest.mock import patch
 
@@ -39,17 +40,26 @@ def _exercise(directory, use_reference):
     project.reference_text = 'Official lyric\n[Ad-lib] Hey!' if use_reference else ''
     project.style['fade_ms'] = 0
     official = Cue(100, 1500, 'Official lyric')
+    saved_adlib = Cue(500, 800, 'Oh!')
     adlib = Cue(500, 800, 'Hey!', detected_text='hey', reference_text='Hey!', alignment_status='adlib')
+    project.adlibs = [saved_adlib]
 
     window = StudioWindow(settings=QSettings(str(folder / 'studio.ini'), QSettings.Format.IniFormat))
     window.make_waveform = lambda: None
     window._use_project(project)
+    assert not window.adlibs_check.isChecked()
+    window.adlibs_check.setChecked(show_adlibs)
+    window._replace_cues_confirmed = lambda *_args, **_kwargs: True
 
     def run_worker(task, args, done, *, marker):
         assert task == 'transcription'
         output = Path(args[args.index('--output') + 1])
-        adlibs_output = Path(args[args.index('--adlibs-output') + 1])
-        artifacts = [output, adlibs_output, marker]
+        artifacts = [output, marker]
+        assert ('--adlibs-output' in args) == show_adlibs
+        if show_adlibs:
+            adlibs_output = Path(args[args.index('--adlibs-output') + 1])
+            write_json(adlibs_output, [adlib.to_dict()])
+            artifacts.append(adlibs_output)
         if use_reference:
             reference = Path(args[args.index('--reference') + 1])
             assert reference.read_text(encoding='utf-8') == project.reference_text
@@ -57,7 +67,6 @@ def _exercise(directory, use_reference):
         else:
             assert '--reference' not in args
         write_json(output, [official.to_dict()])
-        write_json(adlibs_output, [adlib.to_dict()])
         done()
         assert not any(path.exists() for path in artifacts)
 
@@ -72,19 +81,25 @@ def _exercise(directory, use_reference):
         ):
             window.transcribe()
         assert project.cues == [official] == window.model.cues == window.timeline.cues
-        assert project.adlibs == [adlib]
+        assert project.adlibs == [adlib if show_adlibs else saved_adlib]
         assert window.editor_switch.count() == 2
 
         window.seek(499)
         before = window.preview.image
         window.seek(550)
-        assert window.preview.image != before
+        assert (window.preview.image != before) == show_adlibs
         assert window.active_text.text() == official.text
+        window.adlibs_check.setChecked(True)
+        assert window.preview.image != before
+        window.adlibs_check.setChecked(False)
+        assert window.preview.image == before
+        window.adlibs_check.setChecked(True)
         window.seek(800)
         assert window.preview.image == before
 
         assert window.save()
-        assert load_project(project.file).adlibs == [adlib]
+        saved = load_project(project.file)
+        assert saved.adlibs == project.adlibs and saved.style['show_adlibs']
     finally:
         window.close()
         app.processEvents()

@@ -4,7 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from lyric_studio import transcription
-from lyric_studio.acoustic_alignment import _merge_timings, _timings, needs_acoustic_refinement
+from lyric_studio.acoustic_alignment import _merge_timings, _recover_opening_repeat, _timings, needs_acoustic_refinement
 from lyric_studio.alignment import _tokens
 from lyric_studio.project import Cue, WordTiming
 
@@ -45,6 +45,38 @@ def test_acoustic_alignment_rejects_collapsed_unrelated_and_edge_pinned_data():
     assert [(word.reference_index, word.start_ms) for word in aligned.words] == [(1, 300), (2, 650)]
     unrelated = timing_result([("other", 0.0, 0.3, 0.9), ("words", 0.3, 0.65, 0.9), ("entirely", 0.65, 1.2, 0.9)])
     assert _timings(unrelated, cue, tokens, 1_200) == []
+
+
+def test_short_decode_recovers_distinct_opening_repeats_without_moving_later_words():
+    import numpy as np
+
+    text = "Hey! HEY friend?"
+    collapsed = WordTiming(0, 520, "HEY", 0.26, reference_index=1)
+    following = WordTiming(1_700, 2_200, "friend", 0.93, reference_index=2)
+    cue = Cue(0, 2_300, text, words=[collapsed, following], reference_text=text, alignment_status="review")
+    indexed = {1: (collapsed, 2), 2: (following, 3)}
+    rate = 16_000
+    samples = np.ones(rate * 23 // 10, dtype=np.float32) * 0.25
+    samples[:3_200] = 0
+    first = SimpleNamespace(word=" Hey!", start=0.0, end=0.36, probability=0.27)
+    second = SimpleNamespace(word=" Hey!", start=0.54, end=0.85, probability=0.08)
+
+    def transcribe(clip, **options):
+        assert len(clip) == len(samples) - 1_600
+        assert options["word_timestamps"] and not options["condition_on_previous_text"]
+        return [SimpleNamespace(words=[first]), SimpleNamespace(words=[second])], None
+
+    engine = SimpleNamespace(transcribe=transcribe)
+    tokens = _tokens(text)
+    checked = _recover_opening_repeat(cue, tokens, indexed, samples, rate, engine, "en", None)
+    assert checked == {
+        0: (WordTiming(100, 460, "Hey", 0.27, reference_index=0), 1),
+        1: (WordTiming(640, 950, "HEY", 0.08, reference_index=1), 2),
+        2: (following, 3),
+    }
+
+    second.start = 0.1
+    assert _recover_opening_repeat(cue, tokens, indexed, samples, rate, engine, "en", None) is indexed
 
 
 def test_cached_refinement_decodes_audio_once_and_retries_with_cpu(tmp_path: Path, monkeypatch):

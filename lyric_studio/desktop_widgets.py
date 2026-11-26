@@ -8,10 +8,11 @@ from math import ceil, floor, log10
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPen, QPolygonF
-from PySide6.QtWidgets import QSizePolicy, QStyle, QStyledItemDelegate, QWidget
+from PySide6.QtWidgets import QApplication, QSizePolicy, QStyle, QStyledItemDelegate, QWidget
 
 from .desktop_theme import PALETTES, StudioPalette
 from .project import Cue
+from .word_markers import clamp_marker_start
 
 
 def timecode(milliseconds: int) -> str:
@@ -493,15 +494,35 @@ class Timeline(QWidget):
                     painter.drawLine(QPointF(x, rect.top() + 8), QPointF(x, rect.bottom() - 8))
 
 
+@dataclass
+class _MarkerDrag:
+    marker: Cue
+    index: int
+    origin_x: float
+    start_ms: int
+    moved: bool = False
+
+
 class MarkerTimeline(Timeline):
     marker_selected = Signal(str)
+    marker_time_changed = Signal(str, int)
     TRACK_TITLE = "Markers"
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._marker_drag: _MarkerDrag | None = None
         self.setMinimumHeight(145)
         self.setAccessibleName("Audio waveform and word markers")
-        self.setToolTip("Scroll to zoom. Click a marker to select it or click the waveform to seek.")
+        self.setToolTip("Scroll to zoom. Drag a word marker left or right to change its start time. "
+                        "Click a marker or the waveform to seek.")
+
+    def set_media(self, duration: int, peaks: list[float]):
+        self._cancel_marker_drag()
+        super().set_media(duration, peaks)
+
+    def _fit_position(self):
+        if self._marker_drag is None:
+            super()._fit_position()
 
     def _cue_hit(self, point: QPointF) -> tuple[Cue | None, str | None]:
         if not (self.duration and self.GUTTER <= point.x() <= self.width() - self.PAD
@@ -514,13 +535,86 @@ class MarkerTimeline(Timeline):
         return None, None
 
     def mousePressEvent(self, event):
-        marker, _ = self._cue_hit(event.position())
+        point = event.position()
+        marker, _ = self._cue_hit(point)
         if marker and event.button() == Qt.MouseButton.LeftButton:
+            self._seeking = False
+            self._marker_drag = _MarkerDrag(marker, self.cues.index(marker), point.x(), marker.start_ms)
+            self.setFocus(Qt.FocusReason.MouseFocusReason)
+            self._update_hover(point)
             self.marker_selected.emit(marker.id)
-            self.seek_requested.emit(marker.start_ms)
             event.accept()
         else:
             super().mousePressEvent(event)
+
+    def _update_hover(self, point: QPointF):
+        super()._update_hover(point)
+        if self._hovered_cue is not None:
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+
+    def _move_marker(self, x: float):
+        drag = self._marker_drag
+        if drag is None:
+            return
+        offset = x - drag.origin_x
+        if not drag.moved and abs(offset) < QApplication.startDragDistance():
+            return
+        drag.moved = True
+        track_width = max(1, self.width() - self.GUTTER - self.PAD)
+        delta = round(offset * self.span / track_width)
+        proposed = self.snap_time(drag.marker.start_ms + delta) if delta else drag.marker.start_ms
+        if drag.index < len(self.cues) and self.cues[drag.index] == drag.marker:
+            drag.start_ms = clamp_marker_start(self.cues, drag.index, proposed, self.duration)
+        else:
+            drag.start_ms = drag.marker.start_ms
+        self.setCursor(Qt.CursorShape.ClosedHandCursor)
+        self.update()
+
+    def mouseMoveEvent(self, event):
+        if self._marker_drag is not None and event.buttons() & Qt.MouseButton.LeftButton:
+            self._move_marker(event.position().x())
+            event.accept()
+            return
+        self._cancel_marker_drag()
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        drag = self._marker_drag
+        if drag is None or event.button() != Qt.MouseButton.LeftButton:
+            super().mouseReleaseEvent(event)
+            return
+        self._move_marker(event.position().x())
+        self._marker_drag = None
+        if not drag.moved:
+            self.seek_requested.emit(drag.marker.start_ms)
+        elif drag.start_ms != drag.marker.start_ms:
+            self.marker_time_changed.emit(drag.marker.id, drag.start_ms)
+        self._update_hover(event.position())
+        self.update()
+        event.accept()
+
+    def _cancel_marker_drag(self):
+        if self._marker_drag is not None:
+            self._marker_drag = None
+            self.unsetCursor()
+            self.update()
+
+    def focusOutEvent(self, event):
+        self._cancel_marker_drag()
+        super().focusOutEvent(event)
+
+    def keyPressEvent(self, event):
+        if self._marker_drag is not None and event.key() == Qt.Key.Key_Escape:
+            self._cancel_marker_drag()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def wheelEvent(self, event):
+        if self._marker_drag is not None:
+            event.accept()
+            return
+        super().wheelEvent(event)
 
     def select_marker(self, marker_id: str | None):
         self.selected_ids = {marker_id} if marker_id is not None else set()
@@ -528,20 +622,29 @@ class MarkerTimeline(Timeline):
 
     def _paint_cues(self, painter: QPainter):
         top = self._lyrics_top()
+        drag = self._marker_drag
         for index, marker in enumerate(self.cues):
-            if marker.start_ms < self.view_start:
+            moving = drag is not None and drag.moved and marker == drag.marker
+            start_ms = drag.start_ms if moving else marker.start_ms
+            if start_ms < self.view_start:
                 continue
-            if marker.start_ms >= self.view_start + self.span:
+            if start_ms >= self.view_start + self.span:
                 break
-            x = self._x(marker.start_ms)
-            selected = marker.id in self.selected_ids or marker.id == self._hovered_cue
+            x = self._x(start_ms)
+            selected = moving or marker.id in self.selected_ids or marker.id == self._hovered_cue
             color = QColor(self.palette.accent if selected else self.palette.waveform)
+            if moving:
+                painter.setPen(QPen(color, 1, Qt.PenStyle.DashLine))
+                painter.drawLine(QPointF(x, self.RULER_HEIGHT), QPointF(x, top + 6))
             painter.setPen(QPen(color, 2 if selected else 1))
             painter.drawLine(QPointF(x, top + 7), QPointF(x, top + 29))
             painter.setBrush(color)
             painter.drawPolygon(QPolygonF([QPointF(x, top + 4), QPointF(x + 4, top + 8),
                                            QPointF(x, top + 12), QPointF(x - 4, top + 8)]))
-            following = self._x(self.cues[index + 1].start_ms) if index + 1 < len(self.cues) else self.width()
+            following = self.width()
+            if index + 1 < len(self.cues):
+                next_marker = self.cues[index + 1]
+                following = self._x(drag.start_ms if drag is not None and next_marker == drag.marker else next_marker.start_ms)
             width = min(following, self.width() - self.PAD) - x - 12
             if width >= 22:
                 painter.setPen(QColor(self.palette.ink if selected else self.palette.muted))

@@ -5,7 +5,7 @@ from dataclasses import replace
 from statistics import median
 from unicodedata import category
 
-from .alignment import _APOSTROPHES, _sequence_matches, _tokens
+from .alignment import _APOSTROPHES, _opening_repeat_needs_review, _sequence_matches, _tokens
 from .project import Cue, WordTiming
 
 
@@ -62,7 +62,15 @@ def _line_words(cue: Cue) -> Iterator[Cue]:
         return
 
     audio = _audio_tokens(cue)
-    matches = _match_positions(cue, audio, [key for key, _ in tokens])
+    keys = [key for key, _ in tokens]
+    matches = _match_positions(cue, audio, keys)
+    if matches:
+        audio_index, reference_index = matches[0]
+        key, timing, _ = audio[audio_index]
+        if key == keys[0] and _opening_repeat_needs_review(cue, keys, timing, reference_index):
+            # Use the available onset for the first copy so missing repeats can
+            # use the gap that follows it instead of a millisecond at the start.
+            matches[0] = (audio_index, 0)
     count = len(tokens)
     # A hand-edited cue can be shorter than one millisecond per word. Keep every
     # word and extend that degenerate interval only as much as needed.

@@ -10,7 +10,7 @@ from math import gcd
 from pathlib import Path
 from uuid import uuid4
 
-from PySide6.QtCore import QElapsedTimer, QEvent, QItemSelection, QItemSelectionModel, QProcess, QSettings, QSize, QTimer, Qt, QUrl
+from PySide6.QtCore import QElapsedTimer, QEvent, QItemSelection, QItemSelectionModel, QProcess, QSettings, QSignalBlocker, QSize, QTimer, Qt, QUrl
 from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QFont, QIcon, QImage, QKeySequence, QResizeEvent, QTextCursor
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -76,7 +76,7 @@ class TranscriptionJob:
     output: Path
     reference: Path | None
     marker: Path
-    adlibs_output: Path
+    adlibs_output: Path | None
     original_cues: list[Cue]
     original_adlibs: list[Cue]
 
@@ -404,7 +404,13 @@ class StudioWindow(QMainWindow):
         main.setHandleWidth(16)
         main.setChildrenCollapsible(False)
         main.addWidget(self._preview_panel())
-        main.addWidget(self._cue_panel())
+        self.caption_sidebar = QStackedWidget()
+        self.caption_sidebar.addWidget(self._cue_panel())
+        caption_word_editor = QWidget()
+        self.caption_word_layout = QVBoxLayout(caption_word_editor)
+        self.caption_word_layout.setContentsMargins(0, 0, 0, 0)
+        self.caption_sidebar.addWidget(caption_word_editor)
+        main.addWidget(self.caption_sidebar)
         main.setSizes([806, 566])
         main.setStretchFactor(0, 1)
         main.setStretchFactor(1, 1)
@@ -412,15 +418,25 @@ class StudioWindow(QMainWindow):
         self.timeline_panel = self._timeline_panel()
         body.addWidget(self.timeline_panel)
         self.editors.addWidget(caption_editor)
-        self.marker_editor = WordMarkerEditor(lambda: self.position, self.seek, self.toggle_play,
-                                              lambda: self.export(default_format="typemonkey"), stop=self.stop)
+        self.marker_editor = WordMarkerEditor(
+            lambda: self.position, self.seek, self.toggle_play,
+            lambda: self.export(default_format="typemonkey"), stop=self.stop, add_caption=self._insert_line_from_words,
+        )
         self.marker_timeline = MarkerTimeline()
         self.marker_timeline.seek_requested.connect(self.seek)
         self.marker_timeline.marker_selected.connect(self.marker_editor.select_marker)
+        self.marker_timeline.marker_time_changed.connect(self.marker_editor.move_marker)
+        self.marker_timeline.zoom_changed.connect(self._sync_caption_timeline_zoom)
+        self.marker_timeline.snap_time = self._snap
         self.marker_editor.selectionChanged.connect(self.marker_timeline.select_marker)
         self.marker_editor.markersChanged.connect(self._word_markers_changed)
         self.marker_editor.set_timeline_widget(self.marker_timeline)
-        self.editors.addWidget(self.marker_editor)
+        marker_workspace = QWidget()
+        self.marker_workspace_layout = QVBoxLayout(marker_workspace)
+        self.marker_workspace_layout.setContentsMargins(0, 0, 0, 0)
+        self.marker_workspace_layout.addWidget(self.marker_editor)
+        self.editors.addWidget(marker_workspace)
+        self._word_editor_embedded = False
         self.editor_switch.currentChanged.connect(self._switch_editor)
         outer.addWidget(self.editors, 1)
         self.pages.addWidget(workspace)
@@ -429,12 +445,41 @@ class StudioWindow(QMainWindow):
         self.editors.setCurrentIndex(index)
         self.header_style.setVisible(index == 0)
         self.header_export.setVisible(index == 0)
-        if index == 1:
-            self._sync_word_markers()
+        self._update_word_editor_layout()
+        self._sync_word_markers()
         self._update_cue_history()
 
+    def _update_word_editor_layout(self):
+        # Keep the same track, selection and edit history in both workspaces.
+        embedded = self.editors.currentIndex() == 0 and self.caption_mode.currentData() == "word"
+        if embedded == self._word_editor_embedded:
+            return
+        self._word_editor_embedded = embedded
+        self.marker_editor.set_compact(embedded)
+        if embedded:
+            self.caption_word_layout.addWidget(self.marker_editor)
+            self.caption_timeline.addWidget(self.marker_timeline)
+            self.caption_timeline.setCurrentWidget(self.marker_timeline)
+        else:
+            self.marker_workspace_layout.addWidget(self.marker_editor)
+            self.caption_timeline.setCurrentWidget(self.timeline)
+            self.caption_timeline.removeWidget(self.marker_timeline)
+            self.marker_editor.set_timeline_widget(self.marker_timeline)
+        self.caption_sidebar.setCurrentIndex(int(embedded))
+        self.marker_editor.show()
+        self.marker_timeline.show()
+        self.tap_timing_button.setVisible(not embedded)
+        self._sync_caption_timeline_zoom()
+
+    def _sync_caption_timeline_zoom(self, *_):
+        with QSignalBlocker(self.zoom):
+            self.zoom.setValue(self.caption_timeline.currentWidget().zoom)
+
+    def _marker_editing_active(self) -> bool:
+        return self.editors.currentIndex() == 1 or self._word_editor_embedded
+
     def _sync_word_markers(self):
-        if not self.project or self.editors.currentIndex() != 1:
+        if not self.project or not self._marker_editing_active():
             return
         generated = word_captions(self.project.cues)
         custom = self.project.word_markers
@@ -480,6 +525,10 @@ class StudioWindow(QMainWindow):
         self.guides.setChecked(True)
         self.guides.toggled.connect(self._guide_changed)
         heading.addWidget(self.guides)
+        self.adlibs_check = QCheckBox("Ad-libs")
+        self.adlibs_check.setToolTip("Show ad-libs in the preview and video and detect them during transcription.")
+        self.adlibs_check.toggled.connect(self._adlibs_changed)
+        heading.addWidget(self.adlibs_check)
         options = QHBoxLayout()
         options.addWidget(self.preview_mode)
         options.addWidget(self.caption_mode)
@@ -577,10 +626,10 @@ class StudioWindow(QMainWindow):
     def _timeline_panel(self):
         panel, layout, heading = self._panel("Timeline")
         self.undo_button = button("Undo", self.undo)
-        self.undo_button.setToolTip("Undo the last caption edit (Ctrl+Z).")
+        self.undo_button.setToolTip("Undo the last edit (Ctrl+Z).")
         heading.addWidget(self.undo_button)
         self.redo_button = button("Redo", self.redo)
-        self.redo_button.setToolTip("Redo the last caption edit (Ctrl+Y).")
+        self.redo_button.setToolTip("Redo the last edit (Ctrl+Y).")
         heading.addWidget(self.redo_button)
         heading.addSpacing(13)
         self.time_display = label("00:00:00.000  /  00:00:00.000", "timeDisplay")
@@ -601,9 +650,11 @@ class StudioWindow(QMainWindow):
         self.timeline.cue_trim_requested.connect(self._trim_timeline_cue)
         self.timeline.cue_delete_requested.connect(self._delete_timeline_cue)
         self.timeline.snap_time = self._snap
-        self.zoom.valueChanged.connect(self.timeline.set_zoom)
-        self.timeline.zoom_changed.connect(self.zoom.setValue)
-        layout.addWidget(self.timeline)
+        self.caption_timeline = QStackedWidget()
+        self.caption_timeline.addWidget(self.timeline)
+        self.zoom.valueChanged.connect(lambda value: self.caption_timeline.currentWidget().set_zoom(value))
+        self.timeline.zoom_changed.connect(self._sync_caption_timeline_zoom)
+        layout.addWidget(self.caption_timeline)
         controls = QHBoxLayout()
         previous = button("Previous", lambda: self.navigate_cues(-1), name="toolbarLink")
         controls.addWidget(previous)
@@ -618,7 +669,8 @@ class StudioWindow(QMainWindow):
         self.speed.currentIndexChanged.connect(lambda _: self.player.setPlaybackRate(self.speed.currentData()) if self.player else None)
         controls.addWidget(self.speed)
         controls.addStretch(1)
-        controls.addWidget(button("Tap timing", self.tap_timing, name="toolbarLink"))
+        self.tap_timing_button = button("Tap timing", self.tap_timing, name="toolbarLink")
+        controls.addWidget(self.tap_timing_button)
         controls.addWidget(button("Mark in", lambda: self.mark(False)))
         controls.addWidget(button("Mark out", lambda: self.mark(True)))
         self.loop = QCheckBox("Loop")
@@ -892,6 +944,7 @@ class StudioWindow(QMainWindow):
         self.duration = self.position = 0
         self.position_in = self.position_out = None
         self.timeline.mark_in = self.timeline.mark_out = None
+        self.marker_timeline.mark_in = self.marker_timeline.mark_out = None
         self.last_tap = None
         self.project_label.setText(project.name)
         self.media_label.setText(project.media_path.name)
@@ -914,6 +967,9 @@ class StudioWindow(QMainWindow):
         self.caption_mode.blockSignals(True)
         self.caption_mode.setCurrentIndex(max(0, self.caption_mode.findData(project.style.get("caption_mode", "line"))))
         self.caption_mode.blockSignals(False)
+        with QSignalBlocker(self.adlibs_check):
+            self.adlibs_check.setChecked(bool(project.style.get("show_adlibs", False)))
+        self._update_word_editor_layout()
         self._sync_cues()
         self._switching_project = False
         self._load_media()
@@ -1096,7 +1152,8 @@ class StudioWindow(QMainWindow):
             visible = self.model.cues[active] if active >= 0 else None
             preview_cues = self.model.cues
         preset = style.get("preset", "centered")
-        active_adlibs = [cue for cue in self.project.adlibs if cue.start_ms <= self.position < cue.end_ms]
+        adlibs = self.project.adlibs if style.get("show_adlibs", False) else []
+        active_adlibs = [cue for cue in adlibs if cue.start_ms <= self.position < cue.end_ms]
         fade_ms = style.get("fade_ms", 0)
         animation = fade_ms and any(
             self.position - cue.start_ms < fade_ms or cue.end_ms - self.position < fade_ms
@@ -1114,7 +1171,7 @@ class StudioWindow(QMainWindow):
             self.preview.transparent = preset == "transparent"
             self.preview.set_frame(render_frame(
                 preview_cues, self.position, width, height, style,
-                transparent=preset == "transparent", artwork=self._artwork, adlibs=self.project.adlibs,
+                transparent=preset == "transparent", artwork=self._artwork, adlibs=adlibs,
             ))
 
     def _preset_changed(self, _index):
@@ -1126,12 +1183,21 @@ class StudioWindow(QMainWindow):
     def _caption_mode_changed(self, _index):
         if self.project:
             self.project.style["caption_mode"] = self.caption_mode.currentData()
+            self._update_word_editor_layout()
+            self._sync_word_markers()
+            self._update_cue_history()
             self._render_preview(force=True)
             self._mark_dirty()
 
     def _guide_changed(self, enabled):
         self.preview.guides = enabled
         self.preview.update()
+
+    def _adlibs_changed(self, enabled: bool):
+        if self.project:
+            self.project.style["show_adlibs"] = enabled
+            self._render_preview(force=True)
+            self._mark_dirty()
 
     def seek(self, milliseconds: int):
         milliseconds = max(0, min(self.duration, milliseconds)) if self.duration else max(0, milliseconds)
@@ -1169,10 +1235,11 @@ class StudioWindow(QMainWindow):
 
     def mark(self, end: bool):
         if end:
-            self.position_out = self.timeline.mark_out = self._snap(self.position)
+            self.position_out = self.timeline.mark_out = self.marker_timeline.mark_out = self._snap(self.position)
         else:
-            self.position_in = self.timeline.mark_in = self._snap(self.position)
+            self.position_in = self.timeline.mark_in = self.marker_timeline.mark_in = self._snap(self.position)
         self.timeline.update()
+        self.marker_timeline.update()
         self.statusBar().showMessage(f"Marked {'out' if end else 'in'} at {timecode(self.position)}", 2800)
 
     def _snap(self, time_ms: int) -> int:
@@ -1182,6 +1249,9 @@ class StudioWindow(QMainWindow):
         return round(time_ms)
 
     def navigate_cues(self, direction: int):
+        if self._marker_editing_active():
+            self.marker_editor.navigate(direction)
+            return
         starts = self.model.starts
         if direction > 0:
             row = next((i for i, start in enumerate(starts) if start > self.position), None)
@@ -1278,6 +1348,7 @@ class StudioWindow(QMainWindow):
         self.timeline.cues = self.model.cues
         self.timeline.update()
         self._word_preview = None
+        self._sync_word_markers()
         self._render_preview(force=True)
         self._mark_dirty()
 
@@ -1354,9 +1425,16 @@ class StudioWindow(QMainWindow):
         return Cue(start, end, text, alignment_status="manual")
 
     def insert_cue(self):
+        if self._marker_editing_active():
+            self.marker_editor.add_button.click()
+            return
         cue = self._new_cue()
         self._set_cues([*self.model.cues, cue], cue.id)
         self.cue_edit.setFocus()
+
+    def _insert_line_from_words(self):
+        self.caption_mode.setCurrentIndex(self.caption_mode.findData("line"))
+        self.insert_cue()
 
     def capture_lyric(self):
         detected = self.model.cues[self.model.active] if self.model.active >= 0 else None
@@ -1544,16 +1622,19 @@ class StudioWindow(QMainWindow):
     def _update_cue_history(self):
         can_undo = self.project is not None and self.project.can_undo
         can_redo = self.project is not None and self.project.can_redo
-        marker_mode = self.project is not None and self.editors.currentIndex() == 1
+        marker_mode = self.project is not None and self._marker_editing_active()
         self.undo_action.setText("&Undo marker edit" if marker_mode else "&Undo cue edit")
         self.redo_action.setText("&Redo marker edit" if marker_mode else "&Redo cue edit")
-        self.undo_action.setEnabled(self.marker_editor.undo_button.isEnabled() if marker_mode else can_undo)
+        if marker_mode:
+            can_undo = self.marker_editor.undo_button.isEnabled()
+            can_redo = self.marker_editor.redo_button.isEnabled()
+        self.undo_action.setEnabled(can_undo)
         self.undo_button.setEnabled(can_undo)
-        self.redo_action.setEnabled(self.marker_editor.redo_button.isEnabled() if marker_mode else can_redo)
+        self.redo_action.setEnabled(can_redo)
         self.redo_button.setEnabled(can_redo)
 
     def undo(self):
-        if self.editors.currentIndex() == 1:
+        if self._marker_editing_active():
             self.marker_editor.undo()
             return
         if self.project and self.project.undo():
@@ -1561,7 +1642,7 @@ class StudioWindow(QMainWindow):
             self._mark_dirty()
 
     def redo(self):
-        if self.editors.currentIndex() == 1:
+        if self._marker_editing_active():
             self.marker_editor.redo()
             return
         if self.project and self.project.redo():
@@ -1599,7 +1680,10 @@ class StudioWindow(QMainWindow):
             return
         dialog = FormDialog("Reference lyrics", self, "Apply")
         dialog.resize(670, 495)
-        hint = label("Studio uses these lyrics to guide the wording. Mark overlapping vocals on their own line, such as [Ad-lib] Hey!", "muted")
+        guidance = "Studio uses these lyrics to guide the wording."
+        if self.project.style.get("show_adlibs", False):
+            guidance += " Mark overlapping vocals on their own line, such as [Ad-lib] Hey!"
+        hint = label(guidance, "muted")
         hint.setWordWrap(True)
         dialog.body.addWidget(hint)
         editor = QPlainTextEdit(self.project.reference_text)
@@ -1666,7 +1750,10 @@ class StudioWindow(QMainWindow):
         if not dialog.exec():
             return
         using_reference = dialog.reference.isChecked()
-        if (project.cues or project.adlibs) and not self._replace_cues_confirmed("Transcribe audio", adlibs=True):
+        include_adlibs = bool(project.style.get("show_adlibs", False))
+        if (project.cues or (include_adlibs and project.adlibs)) and not self._replace_cues_confirmed(
+            "Transcribe audio", adlibs=include_adlibs,
+        ):
             return
         config = dialog.settings()
         self.settings.setValue("transcription", config)
@@ -1674,12 +1761,14 @@ class StudioWindow(QMainWindow):
         output = project.cache_dir / f"transcript-{job_id}.json"
         cancel = project.cache_dir / f"cancel-{job_id}"
         reference = project.cache_dir / f"reference-{job_id}.txt" if using_reference else None
-        adlibs_output = output.with_suffix(".adlibs.json")
+        adlibs_output = output.with_suffix(".adlibs.json") if include_adlibs else None
         args = [
             "transcribe", "--media", str(project.media_path), "--output", str(output),
             "--model", config["model"], "--device", config["device"], "--profile", config["profile"],
-            "--cache", str(project.cache_dir), "--cancel-file", str(cancel), "--adlibs-output", str(adlibs_output),
+            "--cache", str(project.cache_dir), "--cancel-file", str(cancel),
         ]
+        if adlibs_output is not None:
+            args.extend(("--adlibs-output", str(adlibs_output)))
         if project.media_hash:
             args.extend(("--expected-hash", project.media_hash))
         for key in ("language", "model_dir"):
@@ -1712,10 +1801,9 @@ class StudioWindow(QMainWindow):
     def _discard_transcription_job(self):
         job = self._transcription_job
         if job:
-            paths = [job.output, job.adlibs_output, job.marker]
-            if job.reference is not None:
-                paths.append(job.reference)
-            for path in paths:
+            for path in (job.output, job.adlibs_output, job.marker, job.reference):
+                if path is None:
+                    continue
                 try:
                     path.unlink(missing_ok=True)
                 except OSError:
@@ -1739,7 +1827,7 @@ class StudioWindow(QMainWindow):
         def done():
             try:
                 cues = read_cues(job.output)
-                adlibs = read_cues(job.adlibs_output)
+                adlibs = read_cues(job.adlibs_output) if job.adlibs_output is not None else None
                 if not cues and not adlibs:
                     message = ("Studio couldn’t place the reference lines. Review them in Reference lyrics."
                                if using_reference else "Whisper finished. No speech was detected in the audio.")
@@ -1747,9 +1835,9 @@ class StudioWindow(QMainWindow):
                     return
                 changed = (
                     (bool(cues) and project.cues != job.original_cues)
-                    or project.adlibs != job.original_adlibs
+                    or (adlibs is not None and project.adlibs != job.original_adlibs)
                 )
-                if changed and not self._replace_cues_confirmed("Transcription is ready", adlibs=True):
+                if changed and not self._replace_cues_confirmed("Transcription is ready", adlibs=adlibs is not None):
                     return
                 if not self._set_cues(cues or project.cues, cues[0].id if cues else None, adlibs=adlibs):
                     return
@@ -1757,7 +1845,7 @@ class StudioWindow(QMainWindow):
                 message = f"{title} · {len(cues)} cues" if cues else "Ad-libs ready"
                 if adlibs:
                     message += f" · {len(adlibs)} ad-libs"
-                review_count = sum(cue.alignment_status == "review" for cue in [*cues, *adlibs])
+                review_count = sum(cue.alignment_status == "review" for cue in [*cues, *(adlibs or [])])
                 if review_count:
                     message += f" · {review_count} to review"
                 self.statusBar().showMessage(message, 9000)

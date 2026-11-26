@@ -12,11 +12,9 @@ See the [release history](CHANGELOG.md) for source tags and archived Windows ins
 4. Play and scrub the waveform. Press **Space** to play or pause. Scroll over the audio or lyrics lane to zoom around the pointer, or drag the **Zoom** slider. In the lyrics lane, drag either edge of a caption to adjust its timing and right-click a caption to delete it. Use **Undo** or **Redo** above the timeline to step through changes. Use the **Transport** and **Edit** menus for keyboard shortcuts, split, merge, nudge, loop, and tap timing.
 5. Choose a style and export subtitles, a black-background or styled video, or a package with After Effects assets. For a portable SRT round-trip, select **Include project metadata** and keep the companion `.srt.lyric.json` file alongside the SRT.
 
-### Overlapping vocals
+### Ad-libs
 
-Transcription looks for ad-libs and displays detected words in a separate lower position in the preview and styled video. Each ad-lib follows its own timing while the official lyrics keep their original position. When you have reference lyrics, put `[Ad-lib] Hey!` on its own line to give Studio the intended wording for a backing vocal. Unmarked lines guide the official lyrics.
-
-Clear vocals on different sides of a stereo mix are easier to distinguish. Ad-libs that share the same position in the mix or sit low under the lead can be missed.
+**Ad-libs** starts off. Turn it on in the preview controls to show saved backing vocals below the reference captions and detect ad-libs on the next transcription. The setting also applies to styled video export.
 
 ### Uninstall Studio
 
@@ -30,9 +28,9 @@ In the Caption Editor, select a caption and use **Change case → Whole section*
 
 ## Word captions and markers
 
-Select **Word captions** in the preview to display one word at a time and export word-level subtitles or video. Studio uses the current caption wording, including aligned reference lyrics and your edits. It removes punctuation for the word display and uses the detected onset whenever it can match the word. Timing is estimated within the line for words without a match. You can switch back to **Line captions** to see full lines.
+Select **Word captions** in the preview to see and edit the individual words beside the video. Changes to the word track are used in preview and word-level exports. Use **Add word** to insert a word at the playhead or **Add caption** to start a full line in **Line captions**. Studio uses the current caption wording and detected onsets when generating the word track. Timing is estimated for words without a match.
 
-Open the **Word Markers** workspace to see the waveform and marker list together. The list follows playback and highlights the word at the playhead. Click a marker on the waveform or select it in the list to edit its start time and word. Use **Add at playhead** to place a new marker and **Reset from captions** to regenerate the track. Saved edits are used for word captions and marker export.
+Open the **Word Markers** workspace to see the waveform and marker list together. The list follows playback and highlights the word at the playhead. Drag a diamond left or right to change its start time while keeping the words in order. Click a marker to seek to it. Use **Undo** to reverse a move and **Reset from captions** to regenerate the track. Saved edits are used for word captions and marker export.
 
 Choose **Export audio and lyrics** in **Word Markers**, or select **Audio with Word Markers** in the Export dialog. Studio creates a folder with `audio.wav` and `lyrics.txt`. The WAV contains one embedded After Effects marker at the start of each exported word. The TXT has the same words in marker order.
 

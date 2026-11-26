@@ -5,7 +5,7 @@ from dataclasses import replace
 import math
 from typing import Any
 
-from .alignment import Token, _tokens
+from .alignment import Token, _opening_repeat_needs_review, _tokens
 from .project import Cue, WordTiming
 
 
@@ -145,6 +145,79 @@ def _merge_timings(cue: Cue, indexed: dict[int, tuple[WordTiming, int]], proposa
     return replace(cue, words=words)
 
 
+def _opening_sample_offset(samples: Any, rate: int) -> int:
+    """Keep a little context when the recording begins with near silence."""
+    block = max(1, rate // 50)
+    threshold = max(0.0001, float(abs(samples[:rate // 2]).max()) * 0.025)
+    for offset in range(0, min(len(samples), rate * 3 // 10), block):
+        if float(abs(samples[offset:offset + block]).max()) >= threshold:
+            return max(0, offset - 5 * block)
+    return 0
+
+
+def _recover_opening_repeat(
+    cue: Cue, tokens: list[Token], indexed: dict[int, tuple[WordTiming, int]],
+    samples: Any, rate: int, engine: Any, language: str | None,
+    check_cancelled: Callable[[], None] | None,
+) -> dict[int, tuple[WordTiming, int]]:
+    if not indexed or not hasattr(engine, "transcribe"):
+        return indexed
+    index = min(indexed)
+    disputed, end = indexed[index]
+    keys = [token.key for token in tokens]
+    if end != index + 1 or not _opening_repeat_needs_review(cue, keys, disputed, index):
+        return indexed
+
+    # A separate short decode can distinguish words that the full-track
+    # transcript merged. Use ordinary recognition rather than prompting repeats.
+    samples = samples[:6 * rate]
+    clip_end = cue.start_ms + len(samples) * 1000 // rate
+    following = min((word.start_ms for position, (word, _) in indexed.items() if position > index),
+                    default=cue.end_ms)
+    following = min(following, clip_end)
+    if following - cue.start_ms < (index + 1) * 100:
+        return indexed
+    offset = _opening_sample_offset(samples, rate)
+    if check_cancelled is not None:
+        check_cancelled()
+    try:
+        segments, _ = engine.transcribe(
+            samples[offset:], language=language, task="transcribe", word_timestamps=True,
+            beam_size=5, best_of=5, vad_filter=False, condition_on_previous_text=False,
+        )
+        heard = [word for segment in segments for word in (segment.words or [])][:index + 1]
+    except (OSError, RuntimeError, ValueError):
+        heard = []
+    if check_cancelled is not None:
+        check_cancelled()
+    if len(heard) != index + 1:
+        return indexed
+
+    origin = cue.start_ms + offset * 1000 // rate
+    proposals = []
+    for position, word in enumerate(heard):
+        parts = _tokens(word.word)
+        if len(parts) != 1 or parts[0].key != keys[position]:
+            return indexed
+        if not all(math.isfinite(value) for value in (word.start, word.end, word.probability)):
+            return indexed
+        start = origin + round(word.start * 1000)
+        end = origin + round(word.end * 1000)
+        if not cue.start_ms <= start < end <= following or end - start < 60 or not 0.05 <= word.probability <= 1:
+            return indexed
+        if proposals and (start - proposals[-1].start_ms < 100 or start < proposals[-1].end_ms):
+            return indexed
+        token = tokens[position]
+        proposals.append(WordTiming(
+            start, end, cue.text[token.start:token.end], float(word.probability),
+            reference_index=position,
+        ))
+
+    if abs(proposals[0].start_ms - disputed.start_ms) > 300 or max(word.confidence for word in proposals) < 0.20:
+        return indexed
+    return indexed | {position: (word, position + 1) for position, word in enumerate(proposals)}
+
+
 def refine_reference_cues(
     cues: Sequence[Cue],
     audio: Any,
@@ -163,7 +236,7 @@ def refine_reference_cues(
     rate = extractor.sampling_rate
     tokenizer = None
     output = []
-    for cue in cues:
+    for cue_index, cue in enumerate(cues):
         if check_cancelled is not None:
             check_cancelled()
         candidate = _candidate(cue)
@@ -177,6 +250,11 @@ def refine_reference_cues(
         if len(samples) < rate * _MIN_WINDOW_MS // 1000 or float(abs(samples).max()) < 0.0001:
             output.append(cue)
             continue
+        if cue_index == 0:
+            recovered = _recover_opening_repeat(cue, tokens, indexed, samples, rate, engine, language, check_cancelled)
+            if recovered is not indexed:
+                indexed = recovered
+                cue = replace(cue, words=[word for _, (word, _) in sorted(indexed.items())])
         if tokenizer is None:
             multilingual = engine.model.is_multilingual
             if multilingual and language is None:

@@ -6,6 +6,7 @@ import re
 import unicodedata
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
 from functools import lru_cache
@@ -258,6 +259,16 @@ def _display_selection(line: ReferenceLine, indices: list[int]) -> str:
 def _confidence(words: list[WordTiming]) -> float | None:
     values = [word.confidence for word in words if word.confidence is not None]
     return round(sum(values) / len(values), 3) if values else None
+
+
+def _opening_repeat_needs_review(cue: Cue, keys: Sequence[str], word: WordTiming, index: int) -> bool:
+    return (
+        cue.start_ms <= 1000 and cue.alignment_status == "review" and bool(cue.reference_text)
+        and 0 < index < len(keys)
+        and word.start_ms - cue.start_ms < index * 60
+        and (word.estimated or word.confidence is None or word.confidence < 0.60)
+        and all(key == keys[index] for key in keys[:index])
+    )
 
 
 def _has_line_anchor(line: ReferenceLine, matches: dict[int, list[tuple[int, int]]]) -> bool:

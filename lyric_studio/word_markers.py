@@ -1,11 +1,22 @@
 """Editable word markers shared by the project, preview, and exports."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import replace
 
 from .alignment import _tokens
 from .project import Cue, Project
 from .word_captions import _caption_token, word_captions
+
+
+def clamp_marker_start(markers: Sequence[Cue], index: int, start_ms: int, duration_ms: int) -> int:
+    """Limit a timeline edit to the audio and keep the marker between its neighbors."""
+    earliest = markers[index - 1].start_ms + 1 if index else 0
+    latest = duration_ms - 1
+    if index + 1 < len(markers):
+        latest = min(latest, markers[index + 1].start_ms - 1)
+    if earliest > latest:
+        return markers[index].start_ms
+    return max(earliest, min(start_ms, latest))
 
 
 def normalize_word_markers(markers: Iterable[Cue], *, duration_ms: int = 0) -> list[Cue]:

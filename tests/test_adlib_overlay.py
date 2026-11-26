@@ -38,9 +38,11 @@ def test_adlib_cues_save_and_undo_with_their_transcription(tmp_path):
     assert reopened.adlibs == [adlib]
 
 
-def test_render_schedule_includes_adlib_boundaries_between_official_changes(tmp_path):
+def test_render_schedule_includes_adlib_boundaries_when_enabled(tmp_path):
     project = Project(tmp_path, 'Overlap', tmp_path / 'audio.wav', '',
                       cues=[Cue(0, 3000, 'Official words')], adlibs=[Cue(650, 900, 'Hey!')])
+    assert _frame_schedule(project, 72, Fraction(24)) == [0, 72]
+    project.style['show_adlibs'] = True
     assert _frame_schedule(project, 72, Fraction(24)) == [0, 16, 22, 72]
 
 

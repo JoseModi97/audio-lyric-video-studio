@@ -77,7 +77,8 @@ def _frame_schedule(project: Project, count: int, rate: Fraction) -> list[int]:
         return min(count, max(0, ceil(timestamp * rate / 1000)))
 
     fade = int(max(0, min(float(project.style.get('fade_ms', 0)), 5000)))
-    for cue in chain(project.cues, project.adlibs):
+    adlibs = project.adlibs if project.style.get('show_adlibs', False) else ()
+    for cue in chain(project.cues, adlibs):
         start, end = index(cue.start_ms), index(cue.end_ms)
         start_frames.update((start, end))
         if fade:
@@ -94,11 +95,12 @@ def _render_scenes(project: Project, staging: Path, count: int, width: int, heig
     if project.style.get('artwork') and artwork.isNull() and not (transparent or overlay_only):
         raise ValueError('The project artwork is missing or cannot be decoded. Choose new artwork or clear the artwork setting.')
     schedule = _frame_schedule(project, count, rate)
+    adlibs = project.adlibs if project.style.get('show_adlibs', False) else ()
     scenes = []
     for ordinal, start in enumerate(schedule[:-1]):
         image = render_frame(project.cues, int(1000 * start / rate), width, height, project.style,
                              transparent=transparent, artwork=artwork, overlay_only=overlay_only,
-                             adlibs=project.adlibs)
+                             adlibs=adlibs)
         path = staging / f'scene-{ordinal:06d}.png'
         if not image.save(str(path), 'PNG', 35):
             raise OSError('Could not write preview frames. Check the available disk space.')
