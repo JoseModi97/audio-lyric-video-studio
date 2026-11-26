@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "audio-lyric-video-studio"
+version = "0.1.0"
+description = "Offline Windows subtitle editor and lyric video studio"
+requires-python = ">=3.11"
+dependencies = ["PySide6>=6.8,<7", "faster-whisper>=1.2,<2"]
+
+[project.scripts]
+lyric-studio-worker = "lyric_studio.__main__:main"
+
+[project.gui-scripts]
+lyric-studio = "lyric_studio.__main__:main"
+
+[project.optional-dependencies]
+test = ["pytest>=8,<10"]
+
+[tool.setuptools]
+packages = ["lyric_studio"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

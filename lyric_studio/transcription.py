@@ -1,0 +1,450 @@
+"""Run Whisper on this computer and cache the audio-derived segment evidence."""
+
+from __future__ import annotations
+
+import ctypes
+import hashlib
+import json
+import math
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from collections.abc import Callable
+from dataclasses import asdict
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+from .alignment import align_reference
+from .media import input_options
+from .project import Cue, WordTiming
+from .runtime import child_process_options, media_tool, resources_dir
+
+
+_MODEL_NAMES = ("tiny", "base", "small", "medium", "large-v3", "large-v3-turbo")
+_PROFILE_OPTIONS = {"fast": (1, 1), "balanced": (3, 3), "accurate": (5, 5), "gpu": (5, 5), "custom": (3, 3)}
+_CACHE_VERSION = 2
+_MODEL_FILES = ("config.json", "model.bin", "tokenizer.json")
+_Progress = Callable[[dict[str, Any]], None]
+
+
+class ModelUnavailableError(RuntimeError):
+    pass
+
+
+class TranscriptionCancelled(RuntimeError):
+    pass
+
+
+def _model_roots(model_dir: Path | None) -> list[Path]:
+    if model_dir is not None:
+        return [Path(model_dir).expanduser()]
+    roots: list[Path] = []
+    if configured := os.environ.get("LYRIC_STUDIO_MODEL_DIR"):
+        roots.append(Path(configured).expanduser())
+    roots.append(resources_dir() / "models")
+    if getattr(sys, "frozen", False):
+        roots.append(Path(sys.executable).parent / "models")
+    roots.append(Path(__file__).resolve().parent.parent / "models")
+    user_data = os.environ.get("LOCALAPPDATA")
+    if user_data:
+        roots.append(Path(user_data) / "AudioLyricVideoStudio" / "models")
+    return roots
+
+
+def _is_model_directory(path: Path) -> bool:
+    vocabulary = (path / "vocabulary.txt").is_file() or (path / "vocabulary.json").is_file()
+    return vocabulary and all((path / name).is_file() for name in _MODEL_FILES)
+
+
+def _hf_cache() -> Path:
+    if configured := os.environ.get("HF_HUB_CACHE"):
+        return Path(configured).expanduser()
+    if configured := os.environ.get("HF_HOME"):
+        return Path(configured).expanduser() / "hub"
+    return Path.home() / ".cache" / "huggingface" / "hub"
+
+
+def _resolve_model(model: str, model_dir: Path | None) -> Path | None:
+    candidates = (model, "large") if model == "large-v3" else (model,)
+    for root in _model_roots(model_dir):
+        if model_dir is not None and _is_model_directory(root):
+            return root.resolve()
+        for candidate in candidates:
+            path = root / candidate
+            if _is_model_directory(path):
+                return path.resolve()
+    # A bundled installation is self-contained. Development may reuse local snapshots.
+    if model_dir is not None or getattr(sys, "frozen", False):
+        return None
+    snapshots = _hf_cache() / f"models--Systran--faster-whisper-{model}" / "snapshots"
+    if snapshots.is_dir():
+        complete = [path for path in snapshots.iterdir() if _is_model_directory(path)]
+        if complete:
+            return max(complete, key=lambda path: path.stat().st_mtime_ns).resolve()
+    return None
+
+
+def available_models(model_dir: Path | None = None) -> list[str]:
+    if model_dir is not None and _is_model_directory(Path(model_dir)):
+        name = Path(model_dir).name
+        return [name if name in _MODEL_NAMES else "base"]
+    return [model for model in _MODEL_NAMES if _resolve_model(model, model_dir) is not None]
+
+
+@lru_cache(maxsize=1)
+def _cuda_device_count() -> int:
+    try:
+        import ctranslate2
+
+        return ctranslate2.get_cuda_device_count()
+    except (ImportError, OSError, RuntimeError):
+        return 0
+
+
+def _memory_gib() -> float | None:
+    if sys.platform == "win32":
+        class MemoryStatus(ctypes.Structure):
+            _fields_ = [
+                ("length", ctypes.c_ulong),
+                ("memory_load", ctypes.c_ulong),
+                ("total_phys", ctypes.c_ulonglong),
+                ("avail_phys", ctypes.c_ulonglong),
+                ("total_page", ctypes.c_ulonglong),
+                ("avail_page", ctypes.c_ulonglong),
+                ("total_virtual", ctypes.c_ulonglong),
+                ("avail_virtual", ctypes.c_ulonglong),
+                ("avail_extended", ctypes.c_ulonglong),
+            ]
+
+        status = MemoryStatus()
+        status.length = ctypes.sizeof(status)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            return round(status.avail_phys / (1024 ** 3), 1)
+    elif hasattr(os, "sysconf"):
+        try:
+            return round(os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / (1024 ** 3), 1)
+        except (OSError, ValueError):
+            pass
+    return None
+
+
+def runtime_capabilities(model_dir: Path | None = None) -> dict[str, Any]:
+    models = available_models(model_dir)
+    cuda_devices = _cuda_device_count()
+    memory = _memory_gib()
+    cores = os.cpu_count() or 1
+    if cuda_devices and (memory is None or memory >= 6):
+        preference = ("small", "base", "tiny", "medium", "large-v3-turbo", "large-v3")
+        profile = "gpu"
+    elif cores < 4 or (memory is not None and memory < 4):
+        preference = _MODEL_NAMES
+        profile = "fast"
+    else:
+        preference = ("base", "tiny", "small", "medium", "large-v3-turbo", "large-v3")
+        profile = "balanced"
+    free_disk = round(shutil.disk_usage(Path.cwd()).free / (1024 ** 3), 1)
+    return {
+        "available_models": models,
+        "recommended_model": next((model for model in preference if model in models), None),
+        "available_ram_gib": memory,
+        "ram_gib": memory,
+        "logical_cores": cores,
+        "cuda_devices": cuda_devices,
+        "recommended_profile": profile,
+        "free_disk_gib": free_disk,
+    }
+
+
+def _emit(progress: _Progress | None, phase: str, fraction: float, message: str, **details: Any) -> None:
+    if progress is not None:
+        progress({"phase": phase, "fraction": fraction, "message": message, **details})
+
+
+def _check_cancelled(cancelled: Callable[[], bool] | None) -> None:
+    if cancelled is not None and cancelled():
+        raise TranscriptionCancelled("Transcription stopped. Start again to resume from the local checkpoint.")
+
+
+def _cache_path(
+    cache_dir: Path, media: Path, model_path: Path, language: str | None, beam_size: int, best_of: int
+) -> Path:
+    with media.open("rb") as stream:
+        audio_hash = hashlib.file_digest(stream, "sha256").hexdigest()
+    model_id = [
+        (name, (model_path / name).stat().st_size, (model_path / name).stat().st_mtime_ns)
+        for name in _MODEL_FILES
+    ]
+    parameters = [_CACHE_VERSION, audio_hash, str(model_path), model_id, language, beam_size, best_of]
+    digest = hashlib.sha256(json.dumps(parameters).encode("utf-8")).hexdigest()
+    return cache_dir / f"whisper-{digest}.json"
+
+
+def _read_cache(path: Path) -> tuple[list[Cue], bool]:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if payload["version"] != _CACHE_VERSION or type(payload["complete"]) is not bool:
+            return [], False
+        return [Cue.from_dict(raw) for raw in payload["cues"]], payload["complete"]
+    except (OSError, ValueError, TypeError, KeyError):
+        return [], False
+
+
+def _write_cache(path: Path, cues: list[Cue], complete: bool) -> None:
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=path.parent, prefix=path.stem, suffix=".tmp", delete=False, mode="w", encoding="utf-8"
+        ) as stream:
+            temporary = Path(stream.name)
+            json.dump(
+                {"version": _CACHE_VERSION, "complete": complete, "cues": [asdict(cue) for cue in cues]},
+                stream,
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def _seconds_to_ms(seconds: float) -> int:
+    return max(0, round(seconds * 1000))
+
+
+def _probability(probability: float) -> float:
+    return max(0.0, min(1.0, float(probability)))
+
+
+def _build_cue(segment: Any, resume_at_ms: int) -> Cue | None:
+    start_ms = max(resume_at_ms, _seconds_to_ms(segment.start))
+    end_ms = _seconds_to_ms(segment.end)
+    if end_ms <= start_ms or not (text := segment.text.strip()):
+        return None
+    words = []
+    for item in segment.words or ():
+        word_start = max(resume_at_ms, _seconds_to_ms(item.start))
+        word_end = _seconds_to_ms(item.end)
+        if word_end > word_start and item.word.strip():
+            words.append(
+                WordTiming(start_ms=word_start, end_ms=word_end, text=item.word, confidence=_probability(item.probability))
+            )
+    confidence = (
+        sum(word.confidence for word in words) / len(words)
+        if words
+        else _probability(math.exp(min(0.0, segment.avg_logprob)))
+    )
+    needs_review = confidence < 0.60 or any(word.confidence < 0.60 for word in words)
+    return Cue(
+        start_ms=start_ms,
+        end_ms=max(end_ms, max((word.end_ms for word in words), default=end_ms)),
+        text=text,
+        words=words,
+        confidence=round(confidence, 3),
+        detected_text=text,
+        alignment_status="review" if needs_review else "detected",
+    )
+
+
+def _transcription_devices(device: str, profile: str) -> tuple[str, ...]:
+    if device not in {"auto", "cpu", "cuda", "gpu"}:
+        raise ValueError("Choose auto, CPU, or GPU for transcription.")
+    if device == "cpu" or (device == "auto" and profile == "fast"):
+        return ("cpu",)
+    if _cuda_device_count():
+        return ("cuda", "cpu")
+    return ("cpu",)
+
+
+def _decode_audio(media: Path, cancelled: Callable[[], bool] | None) -> Any:
+    import numpy as np
+
+    _check_cancelled(cancelled)
+    command = [
+        media_tool("ffmpeg"), "-nostdin", "-hide_banner", "-v", "error", *input_options(media),
+        "-map", "0:a:0", "-ac", "1", "-ar", "16000", "-f", "f32le", "pipe:1",
+    ]
+    with tempfile.TemporaryFile() as diagnostics, subprocess.Popen(
+        command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=diagnostics, **child_process_options()
+    ) as process:
+        try:
+            while True:
+                _check_cancelled(cancelled)
+                try:
+                    audio, _ = process.communicate(timeout=0.25 if cancelled is not None else None)
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+        except BaseException:
+            if process.poll() is None:
+                process.kill()
+            process.communicate()
+            raise
+        if process.returncode:
+            end = diagnostics.seek(0, os.SEEK_END)
+            diagnostics.seek(max(0, end - 4000))
+            message = diagnostics.read().decode("utf-8", "replace").strip()
+            raise ValueError(f"The audio could not be decoded. {message}")
+    if not audio:
+        raise ValueError("The media contains no decodable audio.")
+    return np.frombuffer(audio, dtype="<f4")
+
+
+def transcribe(
+    media: Path,
+    model: str = "base",
+    device: str = "auto",
+    language: str | None = None,
+    reference: str = "",
+    model_dir: Path | None = None,
+    progress: _Progress | None = None,
+    cache_dir: Path | None = None,
+    *,
+    profile: str = "balanced",
+    beam_size: int | None = None,
+    cancelled: Callable[[], bool] | None = None,
+) -> list[Cue]:
+    """Decode local media with installed model files and align optional reference lyrics."""
+    media = Path(media).resolve(strict=True)
+    if not media.is_file():
+        raise ValueError("Choose a local audio or video file.")
+    model = model.strip().lower()
+    if model == "large":
+        model = "large-v3"
+    elif model == "auto":
+        model = runtime_capabilities(model_dir)["recommended_model"] or "base"
+    if model not in _MODEL_NAMES:
+        raise ValueError(f"Unknown Whisper model '{model}'.")
+    model_path = _resolve_model(model, model_dir)
+    if model_path is None:
+        raise ModelUnavailableError(
+            f"The local Whisper {model} model is unavailable. Choose an installed model or reinstall the model files."
+        )
+    profile = profile.strip().lower()
+    if profile not in _PROFILE_OPTIONS:
+        raise ValueError(f"Unknown processing profile '{profile}'.")
+    default_beam, best_of = _PROFILE_OPTIONS[profile]
+    beam = default_beam if beam_size is None else beam_size
+    if not 1 <= beam <= 10:
+        raise ValueError("Beam size must be between 1 and 10.")
+    language = (language or "").strip().lower()
+    language = None if language in {"", "auto"} else language
+    device = device.strip().lower()
+    _check_cancelled(cancelled)
+
+    original = media.stat()
+    cache = None
+    partial = None
+    cues: list[Cue] = []
+    complete = False
+    if cache_dir is not None:
+        _emit(progress, "loading", 0.0, "Checking the local transcription cache.")
+        try:
+            cache_dir = Path(cache_dir)
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            cache = _cache_path(cache_dir, media, model_path, language, beam, best_of)
+            partial = cache.with_suffix(".partial.json")
+            cues, complete = _read_cache(cache)
+            if not complete:
+                cues, _ = _read_cache(partial)
+        except OSError:
+            cache = partial = None
+            _emit(progress, "loading", 0.0, "The cache is unavailable. Transcription will continue without a checkpoint.")
+
+    if complete:
+        _emit(progress, "transcribing", 0.92, "Using the locally cached transcription.", cached=True)
+    else:
+        from faster_whisper import WhisperModel
+
+        devices = _transcription_devices(device, profile)
+        if device in {"cuda", "gpu"} and devices == ("cpu",):
+            _emit(progress, "loading", 0.0, "GPU transcription is unavailable. Using the CPU.", device="cpu")
+        started = time.monotonic()
+        _emit(progress, "loading", 0.02, "Decoding the local audio.")
+        audio = _decode_audio(media, cancelled)
+        for current_device in devices:
+            _check_cancelled(cancelled)
+            resume_at_ms = max((cue.end_ms for cue in cues), default=0)
+            message = "Resuming the local transcription." if resume_at_ms else f"Loading the local Whisper {model} model."
+            _emit(progress, "loading", 0.0, message, device=current_device, completed_ms=resume_at_ms)
+            try:
+                engine = WhisperModel(
+                    str(model_path),
+                    device=current_device,
+                    compute_type="float16" if current_device == "cuda" else "int8",
+                    cpu_threads=min(os.cpu_count() or 1, 8),
+                    local_files_only=True,
+                )
+                segments, info = engine.transcribe(
+                    audio,
+                    language=language,
+                    task="transcribe",
+                    beam_size=beam,
+                    best_of=best_of,
+                    word_timestamps=True,
+                    multilingual=language is None,
+                    vad_filter=False,
+                    clip_timestamps=[resume_at_ms / 1000] if resume_at_ms else "0",
+                )
+                for segment in segments:
+                    _check_cancelled(cancelled)
+                    if (cue := _build_cue(segment, resume_at_ms)) is None:
+                        continue
+                    cues.append(cue)
+                    if partial is not None:
+                        try:
+                            _write_cache(partial, cues, complete=False)
+                        except OSError:
+                            partial = None
+                            _emit(progress, "transcribing", 0.0, "The local checkpoint could not be updated.")
+                    fraction = min(1.0, cue.end_ms / max(1, info.duration * 1000))
+                    elapsed = time.monotonic() - started
+                    new_fraction = (cue.end_ms - resume_at_ms) / max(1, info.duration * 1000 - resume_at_ms)
+                    eta = elapsed * (1 - new_fraction) / new_fraction if 0 < new_fraction < 1 else None
+                    _emit(
+                        progress,
+                        "transcribing",
+                        0.10 + 0.82 * fraction,
+                        f"Transcribing locally on {current_device.upper()}.",
+                        device=current_device,
+                        elapsed_seconds=round(elapsed, 1),
+                        eta_seconds=round(eta, 1) if eta is not None else None,
+                        completed_ms=cue.end_ms,
+                        language=info.language,
+                    )
+                break
+            except TranscriptionCancelled:
+                raise
+            except (RuntimeError, OSError):
+                if current_device == "cpu":
+                    raise
+                _emit(progress, "loading", 0.0, "GPU transcription could not continue. Using the CPU.", device="cpu")
+
+        updated = media.stat()
+        if (original.st_size, original.st_mtime_ns) != (updated.st_size, updated.st_mtime_ns):
+            raise RuntimeError("The source file changed during transcription. Run the job again on the updated audio.")
+        if cache is not None:
+            try:
+                _write_cache(cache, cues, complete=True)
+                if partial is not None:
+                    partial.unlink(missing_ok=True)
+            except OSError:
+                _emit(progress, "transcribing", 0.92, "The completed transcription could not be saved to the cache.")
+
+    _check_cancelled(cancelled)
+    if reference.strip():
+        _emit(progress, "aligning", 0.94, "Comparing reference wording with audio-derived timestamps.")
+        cues = align_reference(cues, reference)
+    _check_cancelled(cancelled)
+    if not cues and reference.strip():
+        message = "No reliable speech timings were detected. The reference lyrics remain untimed."
+    else:
+        message = "Local transcription complete."
+    _emit(progress, "complete", 1.0, message, cues=len(cues))
+    return cues

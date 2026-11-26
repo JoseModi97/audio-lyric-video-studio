@@ -1,0 +1,176 @@
+import sys
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from lyric_studio.alignment import align_reference
+from lyric_studio.project import Cue, WordTiming
+from lyric_studio import transcription
+from lyric_studio.transcription import ModelUnavailableError, TranscriptionCancelled, transcribe
+
+
+def heard(start: int, *words: str) -> Cue:
+    timings = [
+        WordTiming(start + index * 350, start + index * 350 + 250, word, 0.97)
+        for index, word in enumerate(words)
+    ]
+    text = " ".join(words)
+    return Cue(start, timings[-1].end_ms, text, words=timings, detected_text=text)
+
+
+def test_reference_correction_preserves_audio_timing_and_unexpected_words():
+    opening = heard(800, "Meet", "me", "at", "nite")
+    adlib = heard(4400, "Hey!")
+    result = align_reference([opening, adlib], "[Verse]\nMeet me at night!\nAn absent stanza remains untimed")
+
+    assert [cue.text for cue in result] == ["Meet me at night!", "Hey!"]
+    assert [(cue.start_ms, cue.end_ms) for cue in result] == [
+        (opening.start_ms, opening.end_ms),
+        (adlib.start_ms, adlib.end_ms),
+    ]
+    assert result[0].section == "Verse"
+    assert result[0].detected_text == "Meet me at nite"
+    assert result[0].reference_text == "Meet me at night!"
+    assert result[0].unmatched_reference == ["An absent stanza remains untimed"]
+    assert result[0].alignment_status == "review"
+    assert result[0].words[-1].confidence == pytest.approx(0.8)
+
+
+def test_repeated_hooks_align_to_separate_audio_occurrences():
+    first = heard(2300, "Sing", "my", "song")
+    second = heard(8720, "Sing", "my", "song")
+    result = align_reference([first, second], "[Chorus 1]\nSing my song\n[Chorus 2]\nSing my song")
+
+    assert [(cue.section, cue.start_ms, cue.alignment_status) for cue in result] == [
+        ("Chorus 1", 2300, "matched"),
+        ("Chorus 2", 8720, "matched"),
+    ]
+    extra_hook = align_reference([first, second], "Sing my song")
+    assert len(extra_hook) == 2
+    assert any(cue.alignment_status == "review" for cue in extra_hook)
+
+
+def test_mixed_script_reference_preserves_original_spelling():
+    result = align_reference(
+        [heard(250, "你好", "cafe"), heard(2800, "नमस्ते")],
+        "你好，café!\nनमस्ते",
+    )
+
+    assert [cue.text for cue in result] == ["你好，café!", "नमस्ते"]
+    assert [cue.start_ms for cue in result] == [250, 2800]
+    assert all(cue.alignment_status == "matched" for cue in result)
+    assert align_reference([], "Never invent timings") == []
+
+
+def test_reference_choices_do_not_duplicate_a_line_split_by_an_adlib():
+    result = align_reference([heard(100, "Look", "up", "yeah", "at", "stars")], "Look up at stars")
+
+    assert [cue.text for cue in result] == ["Look up", "yeah", "at stars"]
+    assert [cue.reference_text for cue in result] == ["Look up", "", "at stars"]
+
+
+def test_checkpoint_resumes_and_complete_cache_reuses_audio_evidence(tmp_path, monkeypatch):
+    source = tmp_path / "example.wav"
+    source.write_bytes(b"Transcription test input")
+    model = tmp_path / "models" / "base"
+    model.mkdir(parents=True)
+    for name in ("config.json", "model.bin", "tokenizer.json", "vocabulary.txt"):
+        (model / name).touch()
+    cache = tmp_path / "cache"
+    config = {
+        "media": source,
+        "model_dir": model.parent,
+        "device": "cpu",
+        "language": "en",
+        "cache_dir": cache,
+    }
+    clips = []
+    stopping = False
+    decoded = object()
+
+    def decode(path, _cancelled):
+        assert path == source
+        return decoded
+
+    monkeypatch.setattr(transcription, "_decode_audio", decode)
+
+    def segment(start, word):
+        return SimpleNamespace(
+            start=start,
+            end=start + 0.5,
+            text=word,
+            words=[SimpleNamespace(start=start, end=start + 0.5, word=word, probability=0.99)],
+            avg_logprob=-0.1,
+        )
+
+    class FakeWhisper:
+        def __init__(self, path: str, **options):
+            assert Path(path) == model
+            assert options["local_files_only"] is True
+
+        def transcribe(self, audio, **options):
+            assert audio is decoded
+            clip = options["clip_timestamps"]
+            clips.append(clip)
+            segments = [segment(0.2, "Hello"), segment(1.5, "world")]
+            if clip != "0":
+                segments = segments[1:]
+            return iter(segments), SimpleNamespace(language="en", duration=2)
+
+    def stop_on_first_segment(progress):
+        nonlocal stopping
+        if progress["phase"] == "transcribing":
+            stopping = True
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=FakeWhisper))
+    with pytest.raises(TranscriptionCancelled):
+        transcribe(**config, progress=stop_on_first_segment, cancelled=lambda: stopping)
+    assert list(cache.glob("*.partial.json"))
+
+    resumed = transcribe(**config)
+    assert clips == ["0", [0.7]]
+    assert [cue.text for cue in resumed] == ["Hello", "world"]
+    assert not list(cache.glob("*.partial.json"))
+    assert transcribe(**config, reference="Hello world!")[0].text == "Hello world!"
+    assert len(clips) == 2
+
+
+def test_missing_model_requires_local_files(tmp_path):
+    source = tmp_path / "empty.wav"
+    source.touch()
+
+    with pytest.raises(ModelUnavailableError, match="local Whisper"):
+        transcribe(source, model_dir=tmp_path)
+
+
+def test_cancellation_stops_local_decoder(tmp_path, monkeypatch):
+    class Decoder:
+        waiting = False
+        stopped = False
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            assert self.stopped
+
+        def communicate(self, timeout=None):
+            if self.stopped:
+                return b"", None
+            self.waiting = True
+            raise subprocess.TimeoutExpired("ffmpeg", timeout)
+
+        def poll(self):
+            return None
+
+        def kill(self):
+            self.stopped = True
+
+    decoder = Decoder()
+    monkeypatch.setattr(transcription, "media_tool", lambda _: "ffmpeg")
+    monkeypatch.setattr(subprocess, "Popen", lambda *_args, **_kwargs: decoder)
+    with pytest.raises(TranscriptionCancelled):
+        transcription._decode_audio(tmp_path / "long.wav", lambda: decoder.waiting)
+    assert decoder.stopped

@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="944" viewBox="0 0 1440 944" role="img">
+  <title>Project home — Audio &amp; Lyric Video Studio</title>
+  <g transform="translate(0 0)" aria-label="Project home">
+    <rect width="1440" height="944" rx="0" fill="#121517"/>
+    <g transform="translate(42 34)" aria-label="Studio mark"><rect width="42" height="42" rx="10" fill="#2A3627"/></g>
+    <text x="53" y="57.79" fill="#C2EF7A" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" aria-label="Studio monogram">AL</text>
+    <text x="100" y="59.599999999999994" fill="#F1F4EC" font-family="Inter, Segoe UI, sans-serif" font-size="20" font-weight="700" aria-label="Title">Audio &amp; Lyric Video Studio</text>
+    <g transform="translate(42 100)" aria-label="Top divider"><rect width="1356" height="1" rx="0" fill="#30383B"/></g>
+    <text x="94" y="246.46" fill="#F1F4EC" font-family="Inter, Segoe UI, sans-serif" font-size="62" font-weight="700">Audio &amp; Lyric</text>
+    <text x="94" y="316.46" fill="#F1F4EC" font-family="Inter, Segoe UI, sans-serif" font-size="62" font-weight="700">Video Studio</text>
+    <text x="98" y="374.77" fill="#A5AFAB" font-family="Inter, Segoe UI, sans-serif" font-size="19" font-weight="400" aria-label="Purpose">Transcribe, edit, and export offline.</text>
+    <g transform="translate(98 423)" aria-label="New project">
+      <rect width="134" height="36" rx="7" fill="#C2EF7A"/>
+      <text x="67" y="22.68" fill="#192210" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">New project</text>
+    </g>
+    <g transform="translate(242 423)" aria-label="Open project">
+      <rect width="134" height="36" rx="7" fill="#21282B"/>
+      <text x="67" y="22.68" fill="#F1F4EC" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">Open project</text>
+    </g>
+    <text x="98" y="490.96" fill="#A5AFAB" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="400" aria-label="Use audio, lyrics, and artwork you have permission to use.">Use audio, lyrics, and artwork you have permission to use.</text>
+    <g transform="translate(42 884)" aria-label="Footer divider"><rect width="1356" height="1" rx="0" fill="#30383B"/></g>
+    <text x="42" y="914.96" fill="#A5AFAB" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="400" aria-label="Local processing">Local processing</text>
+    <g transform="translate(724 179)" aria-label="Recent projects">
+      <rect width="596" height="422" rx="12" fill="#191E21"/>
+      <text x="24" y="37.769999999999996" fill="#F1F4EC" font-family="Inter, Segoe UI, sans-serif" font-size="19" font-weight="700" aria-label="Heading">Recent projects</text>
+      <g transform="translate(24 67)" aria-label="List divider"><rect width="548" height="1" rx="0" fill="#30383B"/></g>
+      <g transform="translate(24 90)" aria-label="Project tile"><rect width="46" height="46" rx="8" fill="#2A3627"/></g>
+      <text x="34" y="117.62" fill="#C2EF7A" font-family="Inter, Segoe UI, sans-serif" font-size="14" font-weight="700" aria-label="Project tile monogram">At</text>
+      <text x="87" y="107.28" fill="#F1F4EC" font-family="Inter, Segoe UI, sans-serif" font-size="16" font-weight="700" aria-label="Project name">After the Rain</text>
+      <text x="87" y="129.96" fill="#A5AFAB" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="400" aria-label="after-the-rain.wav">after-the-rain.wav</text>
+      <g transform="translate(480 95)" aria-label="Open">
+        <rect width="92" height="36" rx="7" fill="#21282B"/>
+        <text x="46" y="22.68" fill="#F1F4EC" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">Open</text>
+      </g>
+      <g transform="translate(24 157)" aria-label="Project row divider"><rect width="548" height="1" rx="0" fill="#30383B"/></g>
+      <g transform="translate(24 184)" aria-label="Project tile"><rect width="46" height="46" rx="8" fill="#2A3627"/></g>
+      <text x="34" y="211.62" fill="#C2EF7A" font-family="Inter, Segoe UI, sans-serif" font-size="14" font-weight="700" aria-label="Project tile monogram">LT</text>
+      <text x="87" y="201.28" fill="#F1F4EC" font-family="Inter, Segoe UI, sans-serif" font-size="16" font-weight="700" aria-label="Project name">Late Train</text>
+      <text x="87" y="223.96" fill="#A5AFAB" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="400" aria-label="late-train.wav">late-train.wav</text>
+      <g transform="translate(480 189)" aria-label="Open">
+        <rect width="92" height="36" rx="7" fill="#21282B"/>
+        <text x="46" y="22.68" fill="#F1F4EC" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">Open</text>
+      </g>
+      <g transform="translate(24 251)" aria-label="Project row divider"><rect width="548" height="1" rx="0" fill="#30383B"/></g>
+      <g transform="translate(24 278)" aria-label="Project tile"><rect width="46" height="46" rx="8" fill="#2A3627"/></g>
+      <text x="34" y="305.62" fill="#C2EF7A" font-family="Inter, Segoe UI, sans-serif" font-size="14" font-weight="700" aria-label="Project tile monogram">FT</text>
+      <text x="87" y="295.28" fill="#F1F4EC" font-family="Inter, Segoe UI, sans-serif" font-size="16" font-weight="700" aria-label="Project name">First Takes</text>
+      <text x="87" y="317.96" fill="#A5AFAB" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="400" aria-label="first-takes.wav">first-takes.wav</text>
+      <g transform="translate(480 283)" aria-label="Open">
+        <rect width="92" height="36" rx="7" fill="#21282B"/>
+        <text x="46" y="22.68" fill="#F1F4EC" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="700" text-anchor="middle" aria-label="Label">Open</text>
+      </g>
+      <g transform="translate(24 345)" aria-label="Project row divider"><rect width="548" height="1" rx="0" fill="#30383B"/></g>
+    </g>
+  </g>
+</svg>

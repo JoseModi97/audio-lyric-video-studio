@@ -1,0 +1,40 @@
+Audio & Lyric Video Studio uses the third-party components listed below.
+License texts present with this build are in THIRD-PARTY-LICENSES next to the
+application executable. The build inventory records the selected versions.
+
+Python and PyInstaller
+  Python is governed by the Python Software Foundation license and the notices
+  in its distribution. PyInstaller uses GPL with the bootloader exception.
+  https://www.python.org/psf/license/
+  https://pyinstaller.org/en/stable/license.html
+
+Qt and PySide6 / Shiboken
+  This app uses the open-source Qt Core, GUI, Widgets and Multimedia modules.
+  Their dynamic libraries and the Python bindings are replaceable files in
+  _internal. See the LGPLv3 and GPLv3 texts and the original package notices.
+  https://doc.qt.io/qtforpython-6/licenses.html
+  https://code.qt.io/cgit/qt/qtbase.git/
+  https://code.qt.io/cgit/qt/qtmultimedia.git/
+  https://code.qt.io/cgit/pyside/pyside-setup.git/
+
+Whisper base and faster-whisper
+  OpenAI Whisper weights and Systran's CTranslate2 conversion are MIT
+  licensed. The installed base snapshot is revision
+  ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66.
+  https://github.com/openai/whisper
+  https://huggingface.co/Systran/faster-whisper-base/tree/ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66
+  https://github.com/SYSTRAN/faster-whisper
+  https://github.com/OpenNMT/CTranslate2
+
+FFmpeg and FFprobe
+  This build bundles replaceable, separate tools. See the FFmpeg license and
+  build configuration included here for the applicable options and version.
+  PyAV and Qt Multimedia may also have their own FFmpeg DLLs.
+  https://ffmpeg.org/legal.html
+  https://github.com/FFmpeg/FFmpeg
+  https://www.gyan.dev/ffmpeg/builds/
+  https://github.com/PyAV-Org/PyAV
+
+Windows runtime
+  See the original package notices for the Microsoft runtime files supplied
+  by the Qt or Python distributions.
