@@ -2,6 +2,8 @@
 
 Build timed subtitles and lyric videos on Windows. The core workflow uses local Whisper, Qt, and FFmpeg. The installer includes a multilingual Whisper base model for CPU transcription and the media tools for playback and export.
 
+See the [release history](CHANGELOG.md) for source tags and archived Windows installer versions.
+
 ## Open a project
 
 1. Run the Windows x64 `-setup.exe` from `release/`. Use **Launch Studio** on the Finish page to open the app, or open **Audio & Lyric Video Studio** from the Start menu.
@@ -15,6 +17,10 @@ Build timed subtitles and lyric videos on Windows. The core workflow uses local 
 Transcription looks for ad-libs and displays detected words in a separate lower position in the preview and styled video. Each ad-lib follows its own timing while the official lyrics keep their original position. When you have reference lyrics, put `[Ad-lib] Hey!` on its own line to give Studio the intended wording for a backing vocal. Unmarked lines guide the official lyrics.
 
 Clear vocals on different sides of a stereo mix are easier to distinguish. Ad-libs that share the same position in the mix or sit low under the lead can be missed.
+
+### Uninstall Studio
+
+Close Studio, then uninstall it from **Settings → Apps → Installed apps**. Uninstall removes the application, bundled tools, Start menu shortcut, and Studio preferences, including the recent-project list. Project folders and their local caches, exports, source media, and separately installed models stay on disk. Upgrades keep Studio preferences.
 
 The editor works with local files. Keep local copies of your audio, lyrics, and artwork and use media you have rights to process. After Effects is needed to open a package in After Effects. Creating the package works directly in Studio.
 

@@ -3,8 +3,14 @@ __pycache__/
 .venv/
 .packaging-cache/
 .local-test/
+/design-qa.md
+.env
+.env.*
 *.egg-info/
+*.alsproject
+*.lyric.json
 /build/
 /dist/
+/models/
 /release/
 /runtime/

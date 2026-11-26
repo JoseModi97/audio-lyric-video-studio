@@ -89,7 +89,7 @@ def _waveform(args) -> None:
             proxy.exists() and proxy.samefile(args.media)
         ):
             raise ValueError('Choose a playback proxy path separate from the original media and waveform.')
-    result = waveform(args.media, args.cache, report, bins=args.bins)
+    result = waveform(args.media, args.cache, report, bins=args.bins, cancelled=lambda: _cancelled(args))
     report(0.99, 'Preparing the playback audio' if args.proxy else 'Saving waveform')
     write_json(args.output, result)
     if args.proxy:

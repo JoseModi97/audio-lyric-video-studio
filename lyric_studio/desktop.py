@@ -925,9 +925,11 @@ class StudioWindow(QMainWindow):
         self._set_timeline_media(0, [])
         self._position_changed(0)
         if not self.project:
+            self._stop_waveform()
             return
         path = self.project.media_path
         if not path.is_file():
+            self._stop_waveform()
             if self.player:
                 self.player.setSource(QUrl())
             self.statusBar().showMessage(f"Media is missing. Use File → Relink media to locate {path.name}.")
@@ -958,6 +960,7 @@ class StudioWindow(QMainWindow):
     def close_project(self):
         if not self._can_switch():
             return
+        self._stop_waveform()
         self.stop()
         self.autosave.stop()
         if self.player:
@@ -1013,10 +1016,7 @@ class StudioWindow(QMainWindow):
             return
         self._discard_transcription_job()
         self.stop()
-        for process in list(self._jobs.values()):
-            if process.state() != QProcess.ProcessState.NotRunning:
-                process.kill()
-                process.waitForFinished(600)
+        self._stop_waveform()
         event.accept()
 
     def _player_duration(self, duration: int):
@@ -1770,12 +1770,16 @@ class StudioWindow(QMainWindow):
         project = self.project
         if not project or not project.media_path.is_file():
             return
-        if "waveform" in self._jobs:
-            old = self._jobs.pop("waveform")
-            old.kill()
+        self._stop_waveform()
+        try:
+            project.cache_dir.mkdir(exist_ok=True)
+        except OSError as error:
+            self.statusBar().showMessage(f"Could not prepare waveform and audio playback. {error}")
+            return
         digest = project.media_hash[:24] if re.fullmatch(r"[0-9a-fA-F]{64}", project.media_hash) else "source"
         output = project.cache_dir / f"waveform-{digest}.json"
         proxy = project.cache_dir / f"playback-{digest}.wav"
+        marker = project.cache_dir / f"cancel-{uuid4().hex}"
 
         def done():
             if project is not self.project:
@@ -1802,11 +1806,28 @@ class StudioWindow(QMainWindow):
 
         args = [
             "waveform", "--media", str(project.media_path), "--output", str(output),
-            "--cache", str(project.cache_dir), "--proxy", str(proxy),
+            "--cache", str(project.cache_dir), "--proxy", str(proxy), "--cancel-file", str(marker),
         ]
         if project.media_hash:
             args.extend(("--expected-hash", project.media_hash))
-        self._start_job("waveform", args, done, background=True)
+        self._start_job("waveform", args, done, background=True, marker=marker)
+
+    def _stop_waveform(self):
+        process = self._jobs.get("waveform")
+        if process is None or process.state() == QProcess.ProcessState.NotRunning:
+            return
+        process.setProperty("stopReason", "cancelled")
+        marker = process.property("cancelMarker")
+        if marker:
+            try:
+                Path(marker).touch(exist_ok=False)
+            except OSError:
+                pass
+            if process.waitForFinished(1200):
+                return
+        if process.state() != QProcess.ProcessState.NotRunning:
+            process.kill()
+            process.waitForFinished(600)
 
     def edit_style(self):
         if not self.project:
@@ -1941,6 +1962,8 @@ class StudioWindow(QMainWindow):
         process = QProcess(self)
         if self.project:
             process.setProperty("projectRoot", str(self.project.root))
+        if marker:
+            process.setProperty("cancelMarker", str(marker))
         process.setProgram(command[0])
         process.setArguments(command[1:])
         self._jobs[task] = process
@@ -1989,6 +2012,11 @@ class StudioWindow(QMainWindow):
         def finish(code, status=None):
             read_output(final=True)
             read_errors()
+            if marker:
+                try:
+                    marker.unlink(missing_ok=True)
+                except OSError:
+                    pass
             if self._jobs.get(task) is not process:
                 process.deleteLater()
                 return
@@ -2001,12 +2029,9 @@ class StudioWindow(QMainWindow):
                 self.progress.hide()
                 self.cancel.hide()
                 self.pause.hide()
-            if marker:
-                try:
-                    marker.unlink(missing_ok=True)
-                except OSError:
-                    pass
             if reason:
+                if background:
+                    return
                 if task == "transcription" and reason == "paused":
                     self.resume.show()
                     self.statusBar().showMessage("Transcription paused. Resume uses the saved local checkpoint.")

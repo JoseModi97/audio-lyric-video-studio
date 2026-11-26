@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from array import array
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from time import monotonic
 
 from .project import local_path, write_json
 from .runtime import child_process_options, media_tool
@@ -22,17 +24,41 @@ def input_options(path: Path) -> list[str]:
     return ['-protocol_whitelist', 'file,pipe', '-format_whitelist', INPUT_FORMATS, '-i', str(local_path(path).resolve())]
 
 
-def duration_ms(path: Path) -> int:
+def _check_cancelled(cancelled) -> None:
+    if cancelled():
+        raise RuntimeError('Audio preparation cancelled.')
+
+
+def duration_ms(path: Path, *, cancelled=lambda: False) -> int:
     path = local_path(path)
     if not path.is_file():
         raise FileNotFoundError('The original media is missing. Use Relink Media to locate it.')
     command = [media_tool('ffprobe'), '-v', 'error', *input_options(path), '-select_streams', 'a:0',
                '-show_entries', 'format=duration:stream=index,duration', '-of', 'json']
-    result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, encoding='utf-8', errors='replace',
-                            timeout=30, **child_process_options())
-    if result.returncode:
-        raise ValueError('FFmpeg could not read this media file. ' + result.stderr.strip())
-    data = json.loads(result.stdout)
+    _check_cancelled(cancelled)
+    timeout = 30
+    deadline = monotonic() + timeout
+    with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          encoding='utf-8', errors='replace', **child_process_options()) as process:
+        try:
+            while True:
+                _check_cancelled(cancelled)
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(command, timeout)
+                try:
+                    stdout, stderr = process.communicate(timeout=min(0.15, remaining))
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+        except BaseException:
+            if process.poll() is None:
+                process.kill()
+            process.communicate()
+            raise
+        if process.returncode:
+            raise ValueError('FFmpeg could not read this media file. ' + stderr.strip())
+    data = json.loads(stdout)
     if not data.get('streams'):
         raise ValueError('The selected file has no audio track.')
     for value in (data['streams'][0].get('duration'), data.get('format', {}).get('duration')):
@@ -46,6 +72,7 @@ def duration_ms(path: Path) -> int:
 def playback_proxy(path: Path, output: Path, cancelled=lambda: False) -> Path:
     """Convert local media to a codec-independent audio source for the timeline."""
     path, output = local_path(path), local_path(output)
+    _check_cancelled(cancelled)
     if output.exists() and output.is_file() and output.stat().st_size > 44:
         return output
     with tempfile.NamedTemporaryFile(dir=output.parent, suffix='.wav', delete=False) as stream:
@@ -67,17 +94,19 @@ def playback_proxy(path: Path, output: Path, cancelled=lambda: False) -> Path:
             if process.returncode:
                 diagnostics.seek(0)
                 raise RuntimeError('The playback proxy could not be created. ' + diagnostics.read(4000).decode('utf-8', 'replace').strip())
+        _check_cancelled(cancelled)
         temporary.replace(output)
     finally:
         temporary.unlink(missing_ok=True)
     return output
 
 
-def waveform(path: Path, cache_dir: Path | None = None, progress=None, bins: int = 12000) -> dict:
+def waveform(path: Path, cache_dir: Path | None = None, progress=None, bins: int = 12000, *,
+             cancelled=lambda: False) -> dict:
     path = local_path(path).resolve()
     if not 1 <= bins <= 500_000:
         raise ValueError('The waveform needs between 1 and 500,000 bins.')
-    length = duration_ms(path)
+    length = duration_ms(path, cancelled=cancelled)
     stat = path.stat()
     key = hashlib.sha256(f'{path}|{stat.st_size}|{stat.st_mtime_ns}|{bins}|1'.encode()).hexdigest()
     cached = Path(cache_dir) / f'waveform-{key}.json' if cache_dir else None
@@ -89,32 +118,53 @@ def waveform(path: Path, cache_dir: Path | None = None, progress=None, bins: int
     rate = 8000
     total = max(1, round(length * rate / 1000))
     samples_per_bin = max(1, -(total // -bins))
-    peaks = []
-    count = 0
+    _check_cancelled(cancelled)
     command = [media_tool('ffmpeg'), '-nostdin', '-hide_banner', '-v', 'error', *input_options(path),
                '-map', '0:a:0', '-ac', '1', '-ar', str(rate), '-f', 'f32le', 'pipe:1']
+
+    def read_peaks(stream):
+        peaks = []
+        count = 0
+        block_size = samples_per_bin * 4
+        while raw := stream.read(block_size):
+            values = array('f')
+            values.frombytes(raw)
+            if sys.byteorder != 'little':
+                values.byteswap()
+            peaks.append(round(min(1.0, max(abs(value) for value in values)), 5))
+            count += len(values)
+            if progress and len(peaks) % 200 == 0:
+                progress(min(0.99, count / total), 'Extracting waveform')
+        return peaks
+
     with tempfile.TemporaryFile() as diagnostics, subprocess.Popen(
         command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=diagnostics, **child_process_options(),
-    ) as process:
-        block_size = samples_per_bin * 4
+    ) as process, ThreadPoolExecutor(max_workers=1) as reader:
+        pending = reader.submit(read_peaks, process.stdout)
         try:
-            while raw := process.stdout.read(block_size):
-                values = array('f')
-                values.frombytes(raw)
-                if sys.byteorder != 'little':
-                    values.byteswap()
-                peaks.append(round(min(1.0, max(abs(value) for value in values)), 5))
-                count += len(values)
-                if progress and len(peaks) % 200 == 0:
-                    progress(min(0.99, count / total), 'Extracting waveform')
-        finally:
-            if sys.exc_info()[0] is not None and process.poll() is None:
+            while True:
+                _check_cancelled(cancelled)
+                try:
+                    peaks = pending.result(timeout=0.15)
+                    break
+                except TimeoutError:
+                    continue
+            while process.poll() is None:
+                _check_cancelled(cancelled)
+                try:
+                    process.wait(timeout=0.15)
+                except subprocess.TimeoutExpired:
+                    continue
+        except BaseException:
+            if process.poll() is None:
                 process.kill()
-        if process.wait():
+            raise
+        if process.returncode:
             diagnostics.seek(0)
             raise RuntimeError('Waveform extraction failed. ' + diagnostics.read(4000).decode('utf-8', 'replace'))
     if not peaks:
         raise ValueError('The media contains no decodable audio.')
+    _check_cancelled(cancelled)
     result = {'duration_ms': length, 'peaks': peaks, 'sample_rate': rate, 'samples_per_bin': samples_per_bin}
     if cached:
         cached.parent.mkdir(parents=True, exist_ok=True)
