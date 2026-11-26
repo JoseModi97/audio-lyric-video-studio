@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import asdict
 import json
 import os
 from pathlib import Path
@@ -52,7 +51,7 @@ def _transcribe(args) -> None:
     cues = transcribe(args.media, model=args.model, device=args.device, language=args.language,
                       reference=reference, model_dir=args.model_dir, cache_dir=args.cache,
                       progress=report, profile=args.profile, cancelled=lambda: _cancelled(args))
-    write_json(args.output, [asdict(cue) for cue in validate_cues(cues)])
+    write_json(args.output, [cue.to_dict() for cue in validate_cues(cues)])
     _progress(1.0, 'Transcription ready')
 
 

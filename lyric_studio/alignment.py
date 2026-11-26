@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
@@ -34,6 +35,14 @@ class HeardWord:
     timing_estimated: bool = False
 
 
+@dataclass(frozen=True)
+class InferredSpan:
+    first: int
+    last: int
+    confidence: float
+    words: tuple[WordTiming, ...] = ()
+
+
 _APOSTROPHES = "'’ʼ"
 _SCORE_SCALE = 100
 _MAX_ALIGNMENT_CELLS = 650_000
@@ -45,6 +54,10 @@ _PHONETIC_REWRITES = (
     ("qu", "kw"),
 )
 _CONTRACTIONS = {"cannot": "cant", "gonna": "goingto", "wanna": "wantto", "gotta": "gotto"}
+_SECTION_HEADING = re.compile(
+    r"(?:intro|outro|pre[- ]?chorus|chorus|verse|hook|bridge|interlude|instrumental|refrain|breakdown)"
+    r"(?:[ -]+(?:\d+|[ivx]+|one|two|three|four|five|six|seven|eight|nine|ten))?", re.IGNORECASE,
+)
 
 
 def _is_cjk(character: str) -> bool:
@@ -105,6 +118,8 @@ def _reference_lines(reference: str) -> list[ReferenceLine]:
         label = re.fullmatch(r"\[([^\[\]]+)\]", line)
         if label:
             section = label.group(1).strip()
+        elif (line.isupper() or line.endswith(':')) and _SECTION_HEADING.fullmatch(line.rstrip(':').strip()):
+            section = line.rstrip(':').strip()
         elif tokens := _tokens(line):
             lines.append(ReferenceLine(line, section, tokens))
     return lines
@@ -253,31 +268,230 @@ def _has_line_anchor(line: ReferenceLine, matches: dict[int, list[tuple[int, int
     )
 
 
+def _move_separated_repeat(words: list[HeardWord], matches: dict[int, list[tuple[int, int]]],
+                           ordered: list[int], leading: bool) -> bool:
+    if len(ordered) < 3 or len(matches[ordered[0]]) != 1:
+        return False
+    first = ordered[0]
+    key = [token.key for token in _tokens(words[first].timing.text)]
+    if len(key) != 1:
+        return False
+    step = 1 if leading else -1
+    run = [first]
+    for index in ordered[1:]:
+        previous = run[-1]
+        if (len(matches[index]) != 1 or matches[index][0][0] - matches[previous][0][0] != step
+                or [token.key for token in _tokens(words[index].timing.text)] != key):
+            break
+        run.append(index)
+    if not 2 <= len(run) < len(ordered):
+        return False
+    chronological = sorted(run)
+    if not any(words[right].timing.start_ms - words[left].timing.end_ms > 1400
+               for left, right in zip(chronological, chronological[1:])):
+        return False
+    inside = ordered[len(run)]
+    missing = abs(matches[inside][0][0] - matches[run[-1]][0][0]) - 1
+
+    def pause(outer: int, inner: int) -> int:
+        left, right = sorted((outer, inner))
+        return words[right].timing.start_ms - words[left].timing.end_ms
+
+    nearby: list[int] = []
+    for index in range(inside - step, first - step, -step):
+        if pause(index, inside) > 850 + 600 * missing + 800 * len(run):
+            break
+        if [token.key for token in _tokens(words[index].timing.text)] != key:
+            nearby.clear()
+            continue
+        if nearby and pause(index, nearby[-1]) > 700:
+            nearby.clear()
+        nearby.append(index)
+        if len(nearby) == len(run) and abs(inside - nearby[0]) > missing:
+            values = [matches.pop(position) for position in run]
+            matches.update(zip(reversed(nearby), values))
+            return True
+    return False
+
+
+def _tighten_repeated_edges(words: list[HeardWord], matches: dict[int, list[tuple[int, int]]]) -> bool:
+    """Prefer an audible repeat next to the rest of its line over an isolated one."""
+    changed = False
+    for leading in (True, False):
+        ordered = sorted(matches, reverse=not leading)
+        if _move_separated_repeat(words, matches, ordered, leading):
+            changed = True
+            continue
+        if len(ordered) < 2:
+            break
+        edge, inside = ordered[:2]
+        positions = [position for position, _ in matches[edge]]
+        inner_positions = [position for position, _ in matches[inside]]
+        old, inner = words[edge].timing, words[inside].timing
+        skipped = min(inner_positions) - max(positions) if leading else min(positions) - max(inner_positions)
+        delay = inner.start_ms - old.end_ms if leading else old.start_ms - inner.end_ms
+        if not 1 <= skipped <= 5 or delay < 1400 + 550 * (skipped - 1):
+            continue
+        edge_keys = [token.key for token in _tokens(old.text)]
+        step = -1 if leading else 1
+        for index in range(inside + step, edge, step):
+            candidate = words[index].timing
+            gap = inner.start_ms - candidate.end_ms if leading else candidate.start_ms - inner.end_ms
+            if gap > 700 + 600 * (skipped - 1):
+                break
+            between = words[min(index, inside) + 1:max(index, inside)]
+            if (gap >= 70 * (skipped - 1) and len(between) >= skipped - 1
+                    and [token.key for token in _tokens(candidate.text)] == edge_keys):
+                matches[index] = matches.pop(edge)
+                changed = True
+                break
+    return changed
+
+
+def _partition_reference_gap(lines: list[ReferenceLine], words: list[HeardWord]) -> list[tuple[int, int, float]]:
+    """Split a bracketed run at real observed word edges, using text to guide the split."""
+    targets = [''.join(token.key for token in line.tokens) for line in lines]
+    source = [''.join(token.key for token in _tokens(word.timing.text)) for word in words]
+    raw_chars, lyric_chars = ''.join(source), ''.join(targets)
+    required_words = sum(len(line.tokens) for line in lines)
+    if not raw_chars or not lyric_chars or len(words) < len(lines):
+        return []
+
+    start, end = words[0].timing.start_ms, words[-1].timing.end_ms
+    ratio = sum(bool(value) for value in source) / required_words
+    if end - start < 85 * required_words or ratio < 0.45:
+        return []
+    if any(right.timing.start_ms - left.timing.end_ms > 1600 for left, right in zip(words, words[1:])):
+        return []
+
+    blocks = [block for block in SequenceMatcher(None, lyric_chars, raw_chars, autojunk=False).get_matching_blocks()
+              if block.size >= 2]
+    support = sum(block.size for block in blocks) / len(lyric_chars)
+    # A tight, continuous run between two spoken neighbors can be tentatively
+    # placed even when recognition spells the lyric differently. Long runs or
+    # spans with extra speech need matching text to constrain their edges.
+    if support < 0.50 and (not 0.70 <= ratio <= 1.8 or end - start > 950 * required_words):
+        return []
+
+    offsets = [0]
+    for word_text in source:
+        offsets.append(offsets[-1] + len(word_text))
+    left, right = 0, len(words)
+    if ratio > 1.8 and blocks:
+        first, last = blocks[0], blocks[-1]
+        # Leave room for weak syllables at the edges without spreading the
+        # lyrics across unrelated detected words before or after this run.
+        left = max(0, bisect_right(offsets, first.b) - 1 - min(first.a // 3, 3))
+        tail = len(lyric_chars) - last.a - last.size
+        right = min(len(words), bisect_left(offsets, last.b + last.size) + min((tail + 2) // 3, 3))
+        if right - left < len(lines):
+            return []
+    if words[right - 1].timing.end_ms - words[left].timing.start_ms > 1250 * required_words + 1000:
+        return []
+
+    points = [(0, offsets[left])]
+    for block in blocks:
+        for lyric, audio in ((block.a, block.b), (block.a + block.size, block.b + block.size)):
+            if points[-1][0] < lyric < len(lyric_chars) and offsets[left] <= audio <= offsets[right]:
+                points.append((lyric, audio))
+    points.append((len(lyric_chars), offsets[right]))
+    positions = [position for position, _ in points]
+    boundaries = [left]
+    lyric = 0
+    for index, target in enumerate(targets[:-1]):
+        lyric += len(target)
+        upper = bisect_right(positions, lyric)
+        p0, a0 = points[upper - 1]
+        p1, a1 = points[upper]
+        audio = a0 + (a1 - a0) * (lyric - p0) / (p1 - p0)
+        limit = right - (len(lines) - index - 1)
+        edge = max(boundaries[-1] + 1, min(bisect_left(offsets, audio), limit))
+        minimum_end = words[boundaries[-1]].timing.start_ms + 130 * len(lines[index].tokens)
+        while edge < limit and words[edge - 1].timing.end_ms < minimum_end:
+            edge += 1
+        boundaries.append(edge)
+    boundaries.append(right)
+    confidence = round(min(0.65, support), 3)
+    return [(first, last - 1, confidence) for first, last in zip(boundaries, boundaries[1:])]
+
+
+def _repeated_word_spans(lines: list[ReferenceLine], words: list[HeardWord]) -> list[InferredSpan]:
+    keys = {token.key for line in lines for token in line.tokens}
+    if len(keys) != 1 or len(words) < 2:
+        return []
+    key = next(iter(keys))
+    needed = sum(len(line.tokens) for line in lines)
+    if needed < 2 or len(key) < 3:
+        return []
+    # Singing can split a single repeated lyric into multiple recognized words.
+    # Follow a nearby series of plausible pronunciations rather than using the
+    # whole surrounding gap or inventing extra repeats.
+    spans: list[tuple[int, int, int]] = []
+    best: list[tuple[int, int, int]] = []
+    index = 0
+    while index < len(words):
+        start = words[index].timing.start_ms
+        if spans and start - words[spans[-1][1]].timing.end_ms > 1200:
+            spans = []
+        found = None
+        joined = ''
+        for end in range(index, min(index + 3, len(words))):
+            if words[end].timing.end_ms - start > 1900:
+                break
+            if end > index and words[end].timing.start_ms - words[end - 1].timing.end_ms > 220:
+                break
+            joined += ''.join(token.key for token in _tokens(words[end].timing.text))
+            if not joined.startswith(key[:2]) and not key[:2].startswith(joined):
+                break
+            score = _similarity(joined, key)
+            if not score and end > index and joined[-1:] in ('a', 'e', 'i', 'o', 'u') and joined[-1:] != key[-1:]:
+                score = _similarity(joined[:-1], key)
+            if score:
+                found = index, end, score
+                break
+        if found is None:
+            index += 1
+            continue
+        spans.append(found)
+        if len(spans) > len(best):
+            best = spans[:needed]
+        if len(best) >= needed:
+            break
+        index = found[1] + 1
+
+    result = []
+    offset = 0
+    for line in lines:
+        matches = best[offset:offset + len(line.tokens)]
+        if len(matches) != len(line.tokens) or len(best) < 2:
+            break
+        timing = tuple(
+            WordTiming(words[first].timing.start_ms, words[last].timing.end_ms,
+                       _display_span(line, position, position), min(0.65, score / _SCORE_SCALE),
+                       reference_index=position, estimated=True)
+            for position, (first, last, score) in enumerate(matches)
+        )
+        result.append(InferredSpan(matches[0][0], matches[-1][1], 0.60, timing))
+        offset += len(line.tokens)
+    return result
+
+
 def _infer_regions(
     lines: list[ReferenceLine], words: list[HeardWord], anchored: dict[int, tuple[int, int]],
-) -> dict[int, tuple[int, int, float]]:
-    """Place a single missing line on an observed segment between reliable anchors."""
+) -> dict[int, InferredSpan]:
+    """Place missing lyrics against extra observed speech between reliable anchors."""
     inferred = {}
     ordered = sorted(anchored)
     for previous, following in zip(ordered, ordered[1:]):
-        if following != previous + 2:
+        if not 1 <= following - previous - 1 <= 8:
             continue
-        first, last = anchored[previous][1] + 1, anchored[following][0] - 1
-        if last < first:
-            continue
-        region = words[first:last + 1]
-        segment = region[0].segment_index
-        if segment in {words[first - 1].segment_index, words[last + 1].segment_index} or any(
-            word.segment_index != segment for word in region
-        ):
-            continue
-        source = [token.key for word in region for token in _tokens(word.timing.text)]
-        target = [token.key for token in lines[previous + 1].tokens]
-        if abs(len(source) - len(target)) > max(1, len(target) // 3):
-            continue
-        similarity = SequenceMatcher(None, " ".join(source), " ".join(target), autojunk=False).ratio()
-        if similarity >= 0.50:
-            inferred[previous + 1] = (first, last, round(similarity, 3))
+        first, stop = anchored[previous][1] + 1, anchored[following][0]
+        missing, observed = lines[previous + 1:following], words[first:stop]
+        spans = _repeated_word_spans(missing, observed)
+        if not spans:
+            spans = [InferredSpan(*span) for span in _partition_reference_gap(missing, observed)]
+        for index, span in enumerate(spans, previous + 1):
+            inferred[index] = replace(span, first=first + span.first, last=first + span.last)
     return inferred
 
 
@@ -352,7 +566,7 @@ def _place_word_matches(
         timing = word.timing
         tokens = _tokens(timing.text)
         duration = timing.end_ms - timing.start_ms
-        if not word.has_word_timing or duration < len(tokens):
+        if duration < len(tokens):
             aligned_words.append(word)
             continue
         matched_tokens = {token: (line, position, score) for token, line, position, score in pairs}
@@ -390,10 +604,14 @@ def _line_cue(
                 timing.confidence is not None and timing.confidence < 0.60
             )
             confidence = min(timing.confidence, score) if timing.confidence is not None else score
-            timing = replace(timing, text=_display_selection(line, positions), confidence=confidence)
+            consecutive = positions[-1] - positions[0] + 1 == len(positions)
+            timing = replace(
+                timing, text=_display_selection(line, positions), confidence=confidence,
+                reference_index=positions[0] if consecutive else None,
+                estimated=heard_word.timing_estimated or not heard_word.has_word_timing or score < 0.90,
+            )
             if (
-                heard_word.has_word_timing and score >= 0.77 and complete_word
-                and positions[-1] - positions[0] + 1 == len(positions)
+                (heard_word.has_word_timing or heard_word.timing_estimated) and complete_word and consecutive
             ):
                 highlighted.append(timing)
             checked.append(timing)
@@ -456,22 +674,27 @@ def align_reference(detected: list[Cue], reference: str) -> list[Cue]:
         by_word[word_index].append((offset, line_index, position, score))
 
     heard_words, line_matches = _place_word_matches(heard_words, by_word)
+    edge_reviews = {index for index, anchors in line_matches.items()
+                    if _has_line_anchor(lines[index], anchors) and _tighten_repeated_edges(heard_words, anchors)}
     anchored = {
         index: (min(anchors), max(anchors)) for index, anchors in line_matches.items()
         if _has_line_anchor(lines[index], anchors)
     }
-    inferred = _infer_regions(lines, heard_words, anchored)
     matches_for_anchored = {index: line_matches[index] for index in anchored}
+    anchored = _extend_regions(lines, heard_words, anchored, matches_for_anchored)
+    inferred = _infer_regions(lines, heard_words, anchored)
     regions = _extend_regions(lines, heard_words, anchored | {
-        index: (first, last) for index, (first, last, _) in inferred.items()
+        index: (span.first, span.last) for index, span in inferred.items()
     }, matches_for_anchored)
-    ambiguous = _ambiguous_lines(lines, heard_keys)
+    ambiguous = _ambiguous_lines(lines, heard_keys) | edge_reviews
     placed: dict[int, Cue] = {}
     for index, (first, last) in regions.items():
-        placed[index] = _line_cue(
+        span = inferred.get(index)
+        cue = _line_cue(
             lines[index], heard_words[first:last + 1], matches_for_anchored.get(index, {}), first, index in ambiguous,
-            inferred[index][2] if index in inferred else None,
+            span.confidence if span is not None else None,
         )
+        placed[index] = replace(cue, words=list(span.words)) if span is not None and span.words else cue
 
     if not placed:
         return []

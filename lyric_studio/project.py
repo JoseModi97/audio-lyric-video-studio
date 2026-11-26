@@ -32,6 +32,8 @@ class WordTiming:
     end_ms: int
     text: str
     confidence: float | None = None
+    reference_index: int | None = None
+    estimated: bool = False
 
 
 @dataclass(frozen=True)
@@ -47,6 +49,15 @@ class Cue:
     alignment_status: str = ''
     section: str | None = None
     unmatched_reference: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        data = asdict(self)
+        for word in data['words']:
+            if word['reference_index'] is None:
+                word.pop('reference_index')
+            if not word['estimated']:
+                word.pop('estimated')
+        return data
 
     @classmethod
     def from_dict(cls, value: dict) -> Cue:
@@ -175,12 +186,12 @@ class Project:
             'style': self.style,
             'export': self.export,
             'cache_references': self.cache_references,
-            'cues': [asdict(cue) for cue in self.cues],
-            'undo': [[asdict(cue) for cue in state] for state in self._undo],
-            'redo': [[asdict(cue) for cue in state] for state in self._redo],
+            'cues': [cue.to_dict() for cue in self.cues],
+            'undo': [[cue.to_dict() for cue in state] for state in self._undo],
+            'redo': [[cue.to_dict() for cue in state] for state in self._redo],
         }
         if self.word_markers is not None:
-            state['word_markers'] = [asdict(marker) for marker in self.word_markers]
+            state['word_markers'] = [marker.to_dict() for marker in self.word_markers]
         contents = json.dumps(state, ensure_ascii=False, indent=2, allow_nan=False) + '\n'
         with _save_lock(self.root):
             current = media_digest(self.file) if self.file.is_file() else None
@@ -486,4 +497,4 @@ def export_subtitles(cues: list[Cue], path: Path, *, include_metadata: bool = Fa
         raise ValueError('Choose SRT, VTT, TXT, or CSV for subtitle export.')
     _atomic_write(path, result)
     if kind == '.srt' and include_metadata:
-        write_json(subtitle_metadata_path(path), {'version': 1, 'cues': [asdict(cue) for cue in cues]})
+        write_json(subtitle_metadata_path(path), {'version': 1, 'cues': [cue.to_dict() for cue in cues]})

@@ -45,10 +45,50 @@ def test_word_captions_strip_symbols_and_preserve_unicode_and_word_order():
 
 def test_word_captions_reserve_time_for_untimed_words_between_touching_anchors():
     line = Cue(100, 900, 'we will go', words=[WordTiming(100, 500, 'we'), WordTiming(500, 900, 'go')])
-    assert ranges(word_captions([line])) == [('we', 100, 420), ('will', 420, 500), ('go', 500, 900)]
+    assert ranges(word_captions([line])) == [('we', 100, 300), ('will', 300, 500), ('go', 500, 900)]
 
     compound = Cue(200, 700, 'bright-blue', words=[WordTiming(250, 650, 'bright-blue')])
     assert ranges(word_captions([compound])) == [('bright', 250, 450), ('blue', 450, 650)]
+
+
+def test_word_captions_keep_reference_occurrence_when_case_changes():
+    line = Cue(100, 700, 'GO GO AGAIN', reference_text='Go, go again!', alignment_status='review', words=[
+        WordTiming(100, 200, 'Go,', 0.97, reference_index=0),
+        WordTiming(520, 600, 'again!', 0.94, reference_index=2),
+    ])
+
+    words = word_captions([line])
+
+    assert ranges(words) == [('GO', 100, 200), ('GO', 200, 520), ('AGAIN', 520, 600)]
+    assert words[0].confidence == 0.97
+    assert words[1].alignment_status == 'estimated'
+    assert words[1].confidence is None
+
+
+def test_word_captions_adjust_estimate_instead_of_moving_a_colliding_measured_onset():
+    line = Cue(100, 700, 'after rain', alignment_status='matched', words=[
+        WordTiming(100, 250, 'after', 0.97),
+        WordTiming(400, 500, 'rain', 0.94, estimated=True),
+    ])
+    overlap = Cue(400, 700, 'again', alignment_status='matched', words=[WordTiming(400, 700, 'again', 0.96)])
+
+    words = word_captions([line, overlap])
+
+    assert [word.text for word in words] == ['after', 'rain', 'again']
+    assert [word.start_ms for word in words] == [100, 300, 400]
+    assert [word.alignment_status for word in words] == ['matched', 'estimated', 'matched']
+    assert [word.confidence for word in words] == [0.97, None, 0.96]
+
+
+def test_word_captions_flag_onset_moved_for_a_genuine_collision():
+    first = Cue(100, 500, 'after', alignment_status='matched', words=[WordTiming(100, 500, 'after', 0.97)])
+    second = Cue(100, 300, 'rain', alignment_status='matched', words=[WordTiming(100, 300, 'rain', 0.94)])
+
+    words = word_captions([first, second])
+
+    assert ranges(words) == [('after', 100, 101), ('rain', 101, 300)]
+    assert words[1].alignment_status == 'estimated'
+    assert words[1].confidence is None
 
 
 def test_word_captions_keep_dense_or_overlapping_marker_times_distinct():

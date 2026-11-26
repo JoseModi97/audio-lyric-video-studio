@@ -13,11 +13,11 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable
-from dataclasses import asdict
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from .acoustic_alignment import needs_acoustic_refinement, refine_reference_cues
 from .alignment import align_reference
 from .media import input_options
 from .project import Cue, WordTiming
@@ -201,7 +201,7 @@ def _write_cache(path: Path, cues: list[Cue], complete: bool) -> None:
         ) as stream:
             temporary = Path(stream.name)
             json.dump(
-                {"version": _CACHE_VERSION, "complete": complete, "cues": [asdict(cue) for cue in cues]},
+                {"version": _CACHE_VERSION, "complete": complete, "cues": [cue.to_dict() for cue in cues]},
                 stream,
                 ensure_ascii=False,
                 separators=(",", ":"),
@@ -260,6 +260,18 @@ def _transcription_devices(device: str, profile: str) -> tuple[str, ...]:
     if _cuda_device_count():
         return ("cuda", "cpu")
     return ("cpu",)
+
+
+def _open_whisper(model_path: Path, device: str) -> Any:
+    from faster_whisper import WhisperModel
+
+    return WhisperModel(
+        str(model_path),
+        device=device,
+        compute_type="float16" if device == "cuda" else "int8",
+        cpu_threads=min(os.cpu_count() or 1, 8),
+        local_files_only=True,
+    )
 
 
 def _decode_audio(media: Path, cancelled: Callable[[], bool] | None) -> Any:
@@ -343,6 +355,8 @@ def transcribe(
     partial = None
     cues: list[Cue] = []
     complete = False
+    audio = engine = engine_device = None
+    detected_language = language
     if cache_dir is not None:
         _emit(progress, "loading", 0.0, "Checking the local transcription cache.")
         try:
@@ -360,8 +374,6 @@ def transcribe(
     if complete:
         _emit(progress, "transcribing", 0.92, "Using the locally cached transcription.", cached=True)
     else:
-        from faster_whisper import WhisperModel
-
         devices = _transcription_devices(device, profile)
         if device in {"cuda", "gpu"} and devices == ("cpu",):
             _emit(progress, "loading", 0.0, "GPU transcription is unavailable. Using the CPU.", device="cpu")
@@ -374,13 +386,7 @@ def transcribe(
             message = "Resuming the local transcription." if resume_at_ms else f"Loading the local Whisper {model} model."
             _emit(progress, "loading", 0.0, message, device=current_device, completed_ms=resume_at_ms)
             try:
-                engine = WhisperModel(
-                    str(model_path),
-                    device=current_device,
-                    compute_type="float16" if current_device == "cuda" else "int8",
-                    cpu_threads=min(os.cpu_count() or 1, 8),
-                    local_files_only=True,
-                )
+                engine = _open_whisper(model_path, current_device)
                 segments, info = engine.transcribe(
                     audio,
                     language=language,
@@ -418,6 +424,8 @@ def transcribe(
                         completed_ms=cue.end_ms,
                         language=info.language,
                     )
+                engine_device = current_device
+                detected_language = info.language
                 break
             except TranscriptionCancelled:
                 raise
@@ -441,6 +449,36 @@ def transcribe(
     if reference.strip():
         _emit(progress, "aligning", 0.94, "Placing the supplied lyrics using audio-derived timestamps.")
         cues = align_reference(cues, reference)
+        if needs_acoustic_refinement(cues):
+            devices = _transcription_devices(device, profile)
+            if engine_device == "cpu":
+                devices = ("cpu",)
+            for current_device in devices:
+                _check_cancelled(cancelled)
+                try:
+                    aligner = engine if engine_device == current_device else _open_whisper(model_path, current_device)
+                    if not hasattr(aligner, "find_alignment"):
+                        break
+                    _emit(progress, "aligning", 0.95, "Checking uncertain word times against the local audio.")
+                    if audio is None:
+                        audio = _decode_audio(media, cancelled)
+                    refined = refine_reference_cues(
+                        cues, audio, aligner, language=detected_language,
+                        check_cancelled=lambda: _check_cancelled(cancelled),
+                    )
+                except TranscriptionCancelled:
+                    raise
+                except (ImportError, IndexError, OSError, RuntimeError, ValueError):
+                    if current_device == "cuda":
+                        _emit(progress, "aligning", 0.95, "Using the CPU to check uncertain word times.")
+                    else:
+                        _emit(progress, "aligning", 0.95, "Retaining the estimated times for review.")
+                    continue
+                updated = media.stat()
+                if (original.st_size, original.st_mtime_ns) != (updated.st_size, updated.st_mtime_ns):
+                    raise RuntimeError("The source file changed during alignment. Run the job again on the updated audio.")
+                cues = refined
+                break
     _check_cancelled(cancelled)
     if not cues and reference.strip():
         message = "No reference lines could be placed using the detected speech."

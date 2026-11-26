@@ -23,7 +23,7 @@ From the repository root, run the following with actual build inputs.
   -Iscc 'C:/build/Inno Setup 7/ISCC.exe' `
   -FfmpegDirectory 'C:/build/ffmpeg' `
   -ModelDirectory 'C:/build/whisper-base' `
-  -ProductVersion '0.1.9'
+  -ProductVersion '0.1.10'
 ```
 
 The build is offline once inputs are present. The setup executable and its SHA-256 checksum go in `release`. The build prints the path to its frozen application directory for diagnosis and smoke testing. To wrap an already-built Studio MSI, run `./packaging/build-setup.ps1 -Iscc <path-to-ISCC.exe> -Msi <path-to-Studio.msi>`.

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from lyric_studio.alignment import align_reference
+from lyric_studio.alignment import HeardWord, _tighten_repeated_edges, align_reference
 from lyric_studio.project import Cue, WordTiming
 from lyric_studio import transcription
 from lyric_studio.transcription import ModelUnavailableError, TranscriptionCancelled, transcribe
@@ -145,6 +145,36 @@ def test_segment_timestamps_are_used_when_word_timestamps_are_unavailable():
     assert (cue.start_ms, cue.end_ms, cue.text) == (1800, 4000, "Hello, WORLD!")
     assert cue.detected_text == source.detected_text
     assert cue.words == []
+
+
+def test_segment_only_evidence_keeps_reference_lines_in_order():
+    source = Cue(800, 2200, "After rain light rises")
+    result = align_reference([source], "INTRO\nAfter rain.\nLight rises!")
+    assert [(cue.text, cue.section, cue.start_ms, cue.end_ms) for cue in result] == [
+        ("After rain.", "INTRO", 800, 1500), ("Light rises!", "INTRO", 1500, 2200),
+    ]
+    assert all(word.estimated for cue in result for word in cue.words)
+    assert [[word.reference_index for word in cue.words] for cue in result] == [[0, 1], [0, 1]]
+
+
+def test_repeated_edge_uses_same_word_next_to_rest_of_lyric():
+    observed = [HeardWord(WordTiming(start, start + 180, text), 0, True) for start, text in (
+        (100, "sing"), (3500, "sing"), (3720, "my"), (3950, "song"),
+    )]
+    matches = {0: [(0, 100)], 2: [(1, 100)], 3: [(2, 100)]}
+    assert _tighten_repeated_edges(observed, matches)
+    assert matches == {1: [(0, 100)], 2: [(1, 100)], 3: [(2, 100)]}
+
+
+def test_split_repetitions_recover_only_observed_lyric_lines():
+    raw = [heard(900, "Morning", "comes", "nai", "ro", "nai", "roi",
+                 "nai", "ro", "nai", "roi", "Final", "refrain")]
+    lyrics = "Morning comes\nNayo nayo\nNayo nayo\nNayo nayo\nFinal refrain"
+    result = align_reference(raw, lyrics)
+    assert [cue.text for cue in result] == ["Morning comes", "Nayo nayo", "Nayo nayo", "Final refrain"]
+    assert [word.start_ms for cue in result[1:3] for word in cue.words] == [1600, 2300, 3000, 3700]
+    assert all(word.estimated for cue in result[1:3] for word in cue.words)
+    assert any("Nayo nayo" in cue.unmatched_reference for cue in result)
 
 
 def test_checkpoint_resumes_and_complete_cache_reuses_audio_evidence(tmp_path, monkeypatch):
