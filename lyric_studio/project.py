@@ -12,6 +12,8 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
+import stat
 import tempfile
 import uuid
 
@@ -161,8 +163,8 @@ class Project:
         return self.root / 'exports'
 
     def save(self) -> None:
-        self.cache_dir.mkdir(exist_ok=True)
-        self.exports_dir.mkdir(exist_ok=True)
+        if self._file_revision is not None and not self.file.is_file():
+            raise OSError('This project file changed in another window. Reopen it before saving further changes.')
         state = {
             # Older Studio builds must not silently drop edited word markers on save.
             'version': MARKER_PROJECT_VERSION if self.word_markers is not None else PROJECT_VERSION,
@@ -184,6 +186,8 @@ class Project:
             current = media_digest(self.file) if self.file.is_file() else None
             if current != self._file_revision:
                 raise OSError('This project file changed in another window. Reopen it before saving further changes.')
+            self.cache_dir.mkdir(exist_ok=True)
+            self.exports_dir.mkdir(exist_ok=True)
             _atomic_write(self.file, contents)
             self._file_revision = hashlib.sha256(contents.encode('utf-8')).hexdigest()
 
@@ -289,6 +293,108 @@ def load_project(file: Path) -> Project:
         _redo=[validate_cues([Cue.from_dict(cue) for cue in state]) for state in data.get('redo', [])[-HISTORY_LIMIT:]],
         _file=file, _file_revision=hashlib.sha256(raw).hexdigest(),
     )
+
+
+@dataclass(frozen=True)
+class ProjectDeletion:
+    name: str
+    file: Path
+    root: Path
+    managed_paths: tuple[Path, ...]
+    retained_paths: tuple[Path, ...]
+    _revision: str = field(repr=False)
+    _shared: bool = field(repr=False)
+
+
+def _is_link(info: os.stat_result) -> bool:
+    attributes = getattr(info, 'st_file_attributes', 0)
+    return stat.S_ISLNK(info.st_mode) or bool(attributes & getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0))
+
+
+def _looks_like_project(path: Path) -> bool:
+    if path.name.lower() == PROJECT_NAME or path.suffix.lower() == '.alsproject':
+        return True
+    if path.suffix.lower() != '.json' or not path.is_file():
+        return False
+    try:
+        with path.open(encoding='utf-8-sig') as stream:
+            data = json.load(stream)
+    except (UnicodeError, ValueError):
+        return False
+    return isinstance(data, dict) and {'version', 'name', 'media_path', 'media_hash'} <= data.keys()
+
+
+def _contains_protected_data(folder: Path, protected: tuple[Path, ...]) -> bool:
+    if any(path.is_relative_to(folder) for path in protected):
+        return True
+    if folder.resolve(strict=True) != folder or _is_link(folder.lstat()):
+        return True
+    for entry in folder.iterdir():
+        metadata = entry.lstat()
+        if _is_link(metadata) or _looks_like_project(entry):
+            return True
+        if stat.S_ISDIR(metadata.st_mode) and _contains_protected_data(entry, ()):
+            return True
+    return False
+
+
+def plan_project_deletion(file: Path) -> ProjectDeletion:
+    """Validate the exact local project and identify its disposable workspace paths."""
+    file = local_path(file)
+    metadata = file.lstat()
+    if _is_link(metadata) or not stat.S_ISREG(metadata.st_mode) or file.resolve(strict=True) != file:
+        raise ValueError('Choose the original local project file to delete it.')
+    try:
+        project = load_project(file)
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError('This file is not a readable Studio project.') from error
+    lock = project.root / '.project.lock'
+    if lock.is_symlink() or (lock.exists() and (_is_link(lock.lstat()) or not lock.is_file())):
+        raise ValueError('The project lock is not a regular local file.')
+    shared = any(
+        path != file and not _is_link(path.lstat()) and path.is_file() and _looks_like_project(path)
+        for path in project.root.iterdir()
+    )
+    protected = [project.media_path.resolve()]
+    if artwork := project.style.get('artwork'):
+        protected.append(Path(artwork).resolve())
+    managed = []
+    retained = []
+    for folder in (project.cache_dir, project.exports_dir):
+        try:
+            metadata = folder.lstat()
+        except FileNotFoundError:
+            continue
+        if (shared or project.root == Path(project.root.anchor) or _is_link(metadata)
+                or not stat.S_ISDIR(metadata.st_mode) or _contains_protected_data(folder, tuple(protected))):
+            retained.append(folder)
+        else:
+            managed.append(folder)
+    return ProjectDeletion(project.name, file, project.root, tuple(managed), tuple(retained), project._file_revision, shared)
+
+
+def delete_project(plan: ProjectDeletion) -> None:
+    """Delete the confirmed manifest and its managed directories. Keep the manifest until cleanup succeeds."""
+    # Check the target before opening a lock in its directory. Recheck under the
+    # lock so a Studio save cannot change scope after the user confirms deletion.
+    if plan_project_deletion(plan.file) != plan:
+        raise OSError('This project changed. Review it and confirm deletion again.')
+    with _save_lock(plan.root):
+        if plan_project_deletion(plan.file) != plan:
+            raise OSError('This project changed. Review it and confirm deletion again.')
+        for folder in plan.managed_paths:
+            if folder.parent != plan.root or _contains_protected_data(folder, ()):
+                raise OSError('The project folders changed. Review them and confirm deletion again.')
+            shutil.rmtree(folder)
+        plan.file.unlink()
+
+    if not plan._shared:
+        try:
+            (plan.root / '.project.lock').unlink(missing_ok=True)
+            plan.root.rmdir()
+        except OSError:
+            # Files outside the confirmed scope can keep the parent directory in use.
+            pass
 
 
 def _parse_time(value: str) -> int:

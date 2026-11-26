@@ -12,6 +12,10 @@ Build timed subtitles and lyric videos on Windows. The core workflow uses local 
 
 The editor works with local files. Keep local copies of your audio, lyrics, and artwork and use media you have rights to process. After Effects is needed to open a package in After Effects. Creating the package works directly in Studio.
 
+Close a project before deleting it. On Home, choose **Delete…** beside it in **Recent projects**. The confirmation lists the project file and the project folders that will be permanently deleted.
+
+In the Caption Editor, select a caption and use **Change case → Whole section** to apply a case change to the surrounding section. **Undo** reverses the whole change in one step.
+
 ## Word captions and markers
 
 Select **Word captions** in the preview to display one word at a time and export word-level subtitles or video. Studio uses the current caption wording, including aligned reference lyrics and your edits. It removes punctuation for the word display and uses the detected onset whenever it can match the word. Timing is estimated within the line for words without a match. You can switch back to **Line captions** to see full lines.

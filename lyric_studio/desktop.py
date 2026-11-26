@@ -47,7 +47,7 @@ from .desktop_dialogs import ExportDialog, FormDialog, PRESETS, StyleDialog, Tra
 from .desktop_markers import WordMarkerEditor
 from .desktop_theme import DEFAULT_THEME, PALETTES, qt_palette, stylesheet
 from .desktop_widgets import CueDelegate, CueTableModel, MarkerTimeline, Preview, Timeline, matching_cue, timecode
-from .project import Cue, Project, create_project, import_subtitles, load_project, read_cues
+from .project import Cue, Project, create_project, delete_project, import_subtitles, load_project, plan_project_deletion, read_cues
 from .runtime import worker_command
 from .startup import startup_splash
 from .text_case import CASE_OPTIONS
@@ -200,6 +200,10 @@ class StudioWindow(QMainWindow):
         self._action(edit, "Shift selected and following cues…", self.shift_cues, project=True)
         self.caption_case_menu = case_menu(self, self._change_caption_case)
         self.caption_case_menu.setTitle("Change caption case")
+        section_case_menu = case_menu(self.caption_case_menu, lambda transform: self._change_caption_case(transform, whole_section=True))
+        section_case_menu.setTitle("Whole section")
+        self.caption_case_menu.addSeparator()
+        self.caption_case_menu.addMenu(section_case_menu)
         edit.addMenu(self.caption_case_menu)
         self._project_actions.append(self.caption_case_menu.menuAction())
         self._action(edit, "&Find and replace…", self.search_replace, "Ctrl+F", project=True)
@@ -502,7 +506,7 @@ class StudioWindow(QMainWindow):
         editor_heading.addWidget(self.cue_alignment)
         self.caption_case_button = QPushButton("Change case")
         self.caption_case_button.setMenu(self.caption_case_menu)
-        self.caption_case_button.setToolTip("Change the letter case of the selected captions.")
+        self.caption_case_button.setToolTip("Change the letter case of selected captions or the current section.")
         self.caption_case_button.setEnabled(False)
         editor_heading.addWidget(self.caption_case_button)
         layout.addLayout(editor_heading)
@@ -662,13 +666,23 @@ class StudioWindow(QMainWindow):
                 entry_layout.addWidget(mark(initials))
                 title = QVBoxLayout()
                 title.setSpacing(2)
-                title.addWidget(label(name, "recentName"))
+                name_label = label(name, "recentName")
+                name_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+                name_label.setToolTip(name)
+                title.addWidget(name_label)
                 if info.get("media"):
-                    title.addWidget(label(info["media"], "muted"))
+                    source_label = label(info["media"], "muted")
+                    source_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+                    source_label.setToolTip(info["media"])
+                    title.addWidget(source_label)
                 entry_layout.addLayout(title, 1)
                 open_button = button("Open", lambda checked=False, project_file=file: self._open(project_file))
                 open_button.setAccessibleName(f"Open {name}")
                 entry_layout.addWidget(open_button)
+                delete_button = button("Delete…", lambda checked=False, project_file=file: self._delete_recent_project(project_file),
+                                       name="toolbarLink")
+                delete_button.setAccessibleName(f"Delete project {name}")
+                entry_layout.addWidget(delete_button)
                 self.recent.setItemWidget(item, entry)
         if not self.recent.count():
             self.recent.addItem("No recent projects yet")
@@ -688,6 +702,66 @@ class StudioWindow(QMainWindow):
     def _recent_details(self):
         value = self.settings.value("recentProjectDetails", {})
         return value if isinstance(value, dict) else {}
+
+    def _remove_recent(self, file: Path):
+        paths = [path for path in self.settings.value("recentProjects", [], type=list) if Path(path) != file]
+        details = {path: info for path, info in self._recent_details().items() if Path(path) != file}
+        self.settings.setValue("recentProjects", paths)
+        self.settings.setValue("recentProjectDetails", details)
+        self._refresh_recent()
+
+    def _can_delete_project(self, root: Path) -> bool:
+        if self.project and self.project.root == root:
+            self._error("Project is open", "Close this project before deleting it.")
+            return False
+        if any(process.property("projectRoot") == str(root) and process.state() != QProcess.ProcessState.NotRunning
+               for process in self._jobs.values()):
+            self._error("Project is busy", "Wait for its background task to finish, then try again.")
+            return False
+        return True
+
+    def _delete_recent_project(self, file: Path):
+        try:
+            plan = plan_project_deletion(file)
+        except FileNotFoundError as error:
+            if file.exists():
+                self._error("Could not inspect this project", error)
+                return
+            answer = QMessageBox.question(
+                self, "Project file missing", f"Remove the recent entry for this missing file?\n\n{file}",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
+            )
+            if answer == QMessageBox.StandardButton.Yes:
+                self._remove_recent(file)
+            return
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            self._error("Could not inspect this project", error)
+            return
+        if not self._can_delete_project(plan.root):
+            return
+
+        confirmation = QMessageBox(self)
+        confirmation.setWindowTitle("Delete project")
+        confirmation.setIcon(QMessageBox.Icon.Warning)
+        confirmation.setTextFormat(Qt.TextFormat.PlainText)
+        confirmation.setText(f"Permanently delete “{plan.name}”?")
+        paths = "\n".join(str(path) for path in (plan.file, *plan.managed_paths))
+        confirmation.setInformativeText(f"Studio will permanently delete these paths.\n\n{paths}")
+        remove = confirmation.addButton("Delete project", QMessageBox.ButtonRole.DestructiveRole)
+        cancel = confirmation.addButton(QMessageBox.StandardButton.Cancel)
+        confirmation.setDefaultButton(cancel)
+        confirmation.setEscapeButton(cancel)
+        confirmation.exec()
+        if confirmation.clickedButton() != remove or not self._can_delete_project(plan.root):
+            return
+
+        try:
+            delete_project(plan)
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            self._error("Could not delete this project", error)
+            return
+        self._remove_recent(file)
+        self.statusBar().showMessage(f"Deleted {plan.name}", 5000)
 
     def _error(self, title: str, error):
         QMessageBox.warning(self, title, str(error))
@@ -1347,7 +1421,7 @@ class StudioWindow(QMainWindow):
                 result.append(item)
         self._set_cues(result, cue.id)
 
-    def _change_caption_case(self, transform: Callable[[str], str]):
+    def _change_caption_case(self, transform: Callable[[str], str], *, whole_section: bool = False):
         rows = self._selected_rows()
         if not rows and self.model.active >= 0:
             rows = [self.model.active]
@@ -1356,13 +1430,25 @@ class StudioWindow(QMainWindow):
             return
 
         cues = list(self.model.cues)
+        anchor = rows[0]
+        if whole_section:
+            current = self.table.currentIndex().row()
+            if current in rows:
+                anchor = current
+            section = cues[anchor].section or None
+            first, last = anchor, anchor
+            while first > 0 and (cues[first - 1].section or None) == section:
+                first -= 1
+            while last + 1 < len(cues) and (cues[last + 1].section or None) == section:
+                last += 1
+            rows = range(first, last + 1)
         for row in rows:
             cues[row] = replace(cues[row], text=transform(cues[row].text))
         if cues == self.model.cues:
             return
 
-        self._set_cues(cues, cues[rows[0]].id if len(rows) == 1 else None)
-        if len(rows) > 1:
+        self._set_cues(cues, cues[anchor].id if whole_section or len(rows) == 1 else None)
+        if not whole_section and len(rows) > 1:
             selection = QItemSelection()
             for row in rows:
                 index = self.model.index(row, 0)
@@ -1787,6 +1873,8 @@ class StudioWindow(QMainWindow):
     def _start_job(self, task: str, args, done, *, background=False, marker=None):
         command = worker_command(*args)
         process = QProcess(self)
+        if self.project:
+            process.setProperty("projectRoot", str(self.project.root))
         process.setProgram(command[0])
         process.setArguments(command[1:])
         self._jobs[task] = process

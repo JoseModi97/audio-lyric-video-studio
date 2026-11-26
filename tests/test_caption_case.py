@@ -111,6 +111,36 @@ def _check_case_menus(folder):
         if errors:
             raise errors[0]
         assert project.reference_text == '🙂 ßeta\nleave me'
+
+        formatted_sections = [
+            replace(first, text='first chorus', section='Chorus'),
+            replace(second, text='second chorus line', section='Chorus'),
+            replace(third, text='next verse', section='Verse'),
+            Cue(4300, 4700, 'later chorus', section='Chorus'),
+            Cue(5000, 5500, 'unlabeled start'),
+            Cue(5600, 5900, 'unlabeled finish'),
+        ]
+        project.replace_cues(formatted_sections)
+        window._sync_cues(formatted_sections[1].id)
+        section_menu = next(action.menu() for action in window.caption_case_button.menu().actions()
+                            if action.text() == 'Whole section')
+        choose(section_menu, 'UPPERCASE')
+        expected = [replace(item, text=item.text.upper()) if row < 2 else item
+                    for row, item in enumerate(formatted_sections)]
+        assert project.cues == expected
+        assert window._selected_rows() == [1]
+        window.undo_button.click()
+        assert project.cues == formatted_sections
+        window.redo_button.click()
+        assert project.cues == expected
+
+        window.table.clearSelection()
+        window._position_changed(5650)
+        choose(section_menu, 'Capitalize Each Word')
+        assert project.cues[:4] == expected[:4]
+        assert [cue.text for cue in project.cues[4:]] == ['Unlabeled Start', 'Unlabeled Finish']
+        window.undo_button.click()
+        assert project.cues == expected
     finally:
         window.close()
         app.processEvents()
