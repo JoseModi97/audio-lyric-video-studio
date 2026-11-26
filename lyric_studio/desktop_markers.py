@@ -1,15 +1,20 @@
 """Workspace for the spoken words and their marker times."""
 
+from bisect import bisect_right
 from collections.abc import Callable
 from dataclasses import replace
 from decimal import Decimal, InvalidOperation
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QRect, Qt, Signal
+from PySide6.QtGui import QFont, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView, QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel,
-    QLineEdit, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QLineEdit, QPushButton, QStyledItemDelegate, QTableWidget, QTableWidgetItem,
+    QVBoxLayout, QWidget,
 )
 
+from .desktop_theme import StudioPalette
+from .desktop_transport import TransportButton
 from .project import HISTORY_LIMIT, Cue, _parse_time, format_time
 from .word_markers import normalize_word_markers
 
@@ -49,6 +54,28 @@ def _section(title: str) -> tuple[QFrame, QVBoxLayout, QHBoxLayout]:
     return section, layout, heading
 
 
+class _MarkerDelegate(QStyledItemDelegate):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.active_row = -1
+
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        if index.row() == self.active_row:
+            option.backgroundBrush = option.palette.brush(QPalette.ColorRole.Light)
+            if index.column() == 1:
+                font = QFont(option.font)
+                font.setWeight(QFont.Weight.DemiBold)
+                option.font = font
+
+    def paint(self, painter, option, index):
+        super().paint(painter, option, index)
+        if index.row() == self.active_row:
+            underline = QRect(option.rect)
+            underline.setTop(underline.bottom() - 1)
+            painter.fillRect(underline, option.palette.brush(QPalette.ColorRole.Link))
+
+
 class WordMarkerEditor(QWidget):
     """Edit a draft marker in the inspector and commit it to the track."""
 
@@ -62,6 +89,8 @@ class WordMarkerEditor(QWidget):
         play_pause: Callable[[], None],
         export: Callable[[], None],
         parent=None,
+        *,
+        stop: Callable[[], None],
     ):
         super().__init__(parent)
         self._generated: list[Cue] = []
@@ -69,6 +98,8 @@ class WordMarkerEditor(QWidget):
         self._playhead = playhead
         self._seek = seek
         self._track: list[Cue] = []
+        self._starts: list[int] = []
+        self._position_ms = playhead()
         self._custom: list[Cue] | None = None
         self._undo: list[list[Cue] | None] = []
         self._redo: list[list[Cue] | None] = []
@@ -82,8 +113,10 @@ class WordMarkerEditor(QWidget):
         self.playhead_label = QLabel(objectName='timeDisplay')
         self.playhead_label.setAccessibleName('Current playhead time')
         timeline_header.addWidget(self.playhead_label)
-        self.play_button = _button('Play', play_pause, primary=True)
+        self.play_button = TransportButton('play', play_pause, primary=True)
         timeline_header.addWidget(self.play_button)
+        self.stop_button = TransportButton('stop', stop)
+        timeline_header.addWidget(self.stop_button)
         layout.addWidget(timeline)
 
         content = QHBoxLayout()
@@ -104,6 +137,8 @@ class WordMarkerEditor(QWidget):
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setShowGrid(False)
+        self._marker_delegate = _MarkerDelegate(self.table)
+        self.table.setItemDelegate(self._marker_delegate)
         self.table.currentCellChanged.connect(self._selection_changed)
         self.table.cellDoubleClicked.connect(lambda row, column: self._jump())
         marker_layout.addWidget(self.table, 1)
@@ -157,7 +192,7 @@ class WordMarkerEditor(QWidget):
             field.returnPressed.connect(self._save)
             field.textChanged.connect(self._clear_error)
         self._show_track(None)
-        self.set_position(playhead())
+        self.set_position(self._position_ms)
 
     def set_timeline_widget(self, widget: QWidget):
         if self.timeline_widget is not None:
@@ -167,10 +202,41 @@ class WordMarkerEditor(QWidget):
         self.timeline_layout.addWidget(widget)
 
     def set_position(self, milliseconds: int):
+        self._position_ms = milliseconds
         self.playhead_label.setText(format_time(milliseconds, '.'))
+        self._follow_playhead()
+
+    def _follow_playhead(self):
+        row = bisect_right(self._starts, self._position_ms) - 1
+        if row >= 0 and self._position_ms >= self._track[row].end_ms:
+            row = -1
+        previous = self._marker_delegate.active_row
+        if row == previous:
+            return
+        self._marker_delegate.active_row = row
+        viewport = self.table.viewport()
+        for changed_row in (previous, row):
+            if changed_row >= 0:
+                rect = self.table.visualItemRect(self.table.item(changed_row, 0))
+                rect.setWidth(viewport.width())
+                viewport.update(rect)
+        self._reveal_playing_marker()
+
+    def _reveal_playing_marker(self):
+        row = self._marker_delegate.active_row
+        if row >= 0 and self.table.isVisible():
+            self.table.scrollToItem(self.table.item(row, 0))
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._reveal_playing_marker()
 
     def set_playing(self, playing: bool):
-        self.play_button.setText('Pause' if playing else 'Play')
+        self.play_button.set_playing(playing)
+
+    def set_transport_theme(self, palette: StudioPalette):
+        self.play_button.set_theme(palette)
+        self.stop_button.set_theme(palette)
 
     def set_duration(self, duration_ms: int):
         self._duration_ms = duration_ms
@@ -193,6 +259,8 @@ class WordMarkerEditor(QWidget):
     def _show_track(self, custom: list[Cue] | None, selected_id: str | None = None):
         self._custom = list(custom) if custom is not None else None
         self._track = list(self._generated if custom is None else custom)
+        self._starts = [marker.start_ms for marker in self._track]
+        self._marker_delegate.active_row = -1
         self.count.setText(f'{len(self._track)} {"word" if len(self._track) == 1 else "words"}')
         self.reset_button.setEnabled(custom is not None)
         self.table.blockSignals(True)
@@ -206,6 +274,7 @@ class WordMarkerEditor(QWidget):
         self.table.blockSignals(False)
         self._update_history()
         self._selection_changed()
+        self._follow_playhead()
 
     def _update_history(self):
         self.undo_button.setEnabled(bool(self._undo))

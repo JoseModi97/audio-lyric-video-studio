@@ -61,6 +61,28 @@ def test_mixed_script_reference_preserves_original_spelling():
     assert align_reference([], "Never invent timings") == []
 
 
+def test_a_single_timed_word_can_span_two_supplied_lyric_lines():
+    source = heard(500, "Ni moto, SANA!")
+    first, second = align_reference([source], "[Hook]\nNi moto!\nSána.")
+
+    assert [(cue.text, cue.section, cue.alignment_status) for cue in (first, second)] == [
+        ("Ni moto!", "Hook", "review"), ("Sána.", "Hook", "review"),
+    ]
+    assert [(cue.start_ms, cue.end_ms) for cue in (first, second)] == [(500, 666), (666, 750)]
+    assert [cue.detected_text for cue in (first, second)] == ["Ni moto,", "SANA!"]
+    assert not first.unmatched_reference and not second.unmatched_reference
+
+
+def test_line_wrapping_in_an_unspaced_timing_entry_keeps_each_reference_word():
+    source = heard(100, "你好世界")
+    result = align_reference([source], "你好，\n世界！")
+
+    assert [(cue.text, cue.start_ms, cue.end_ms) for cue in result] == [
+        ("你好，", 100, 225), ("世界！", 225, 350),
+    ]
+    assert all(cue.alignment_status == "review" for cue in result)
+
+
 def test_detected_adlib_does_not_split_or_change_the_reference_line():
     result = align_reference([heard(100, "Look", "up", "yeah", "at", "stars")], "Look up at stars")
 

@@ -31,7 +31,8 @@ def _exercise():
     changes = []
     selections = []
     editor = WordMarkerEditor(lambda: now, lambda time: events.append(time),
-                             lambda: events.append('play'), lambda: events.append('export'))
+                             lambda: events.append('play'), lambda: events.append('export'),
+                             stop=lambda: events.append('stop'))
     editor.markersChanged.connect(changes.append)
     editor.selectionChanged.connect(selections.append)
     waveform = QLabel('waveform')
@@ -51,7 +52,11 @@ def _exercise():
     editor.jump_button.click()
     editor.play_button.click()
     editor.set_playing(True)
-    assert editor.play_button.text() == 'Pause' and events == [900, 'play']
+    assert editor.play_button.accessibleName() == 'Pause' and events == [900, 'play']
+    assert editor.stop_button.accessibleName() == 'Stop'
+    editor.stop_button.click()
+    editor.set_playing(False)
+    assert editor.play_button.accessibleName() == 'Play' and events[-1] == 'stop'
 
     editor.set_time_button.click()
     editor.word_edit.setText('(World)!')
@@ -97,6 +102,33 @@ def _exercise():
     assert changes[-1] is None and editor.table.rowCount() == 2
     editor.clear_history()
     assert not editor.undo_button.isEnabled() and not editor.redo_button.isEnabled()
+
+    markers = [Cue(i * 100 + 50, i * 100 + 100, f'word{i}') for i in range(60)]
+    editor.set_track(markers, None, 6100)
+    editor.select_marker(markers[0].id)
+    editor.word_edit.setFocus()
+    editor.word_edit.setText('unsaved word')
+    app.processEvents()
+    changes_before_playback = list(changes)
+    selections_before_playback = list(selections)
+    delegate = editor.table.itemDelegate()
+    editor.set_position(markers[-1].start_ms)
+    assert delegate.active_row == len(markers) - 1
+    assert editor.table.verticalScrollBar().value() > 0
+    assert editor.table.currentRow() == 0 and editor.word_edit.hasFocus()
+    assert editor.word_edit.text() == 'unsaved word'
+    assert changes == changes_before_playback and selections == selections_before_playback
+
+    editor.set_position(markers[-1].end_ms)
+    assert delegate.active_row == -1
+    editor.set_position(markers[0].start_ms)
+    assert delegate.active_row == 0 and editor.table.verticalScrollBar().value() == 0
+    editor.hide()
+    editor.set_position(markers[-1].start_ms)
+    editor.show()
+    app.processEvents()
+    assert delegate.active_row == len(markers) - 1
+    assert editor.table.verticalScrollBar().value() > 0
     editor.close()
     editor.deleteLater()
     app.sendPostedEvents(None, QEvent.Type.DeferredDelete)

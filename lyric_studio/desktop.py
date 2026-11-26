@@ -10,10 +10,11 @@ from math import gcd
 from pathlib import Path
 from uuid import uuid4
 
-from PySide6.QtCore import QElapsedTimer, QItemSelection, QItemSelectionModel, QProcess, QSettings, QSize, QTimer, Qt, QUrl
+from PySide6.QtCore import QElapsedTimer, QEvent, QItemSelection, QItemSelectionModel, QProcess, QSettings, QSize, QTimer, Qt, QUrl
 from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QFont, QIcon, QImage, QKeySequence, QResizeEvent, QTextCursor
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QAbstractSpinBox,
     QApplication,
     QCheckBox,
     QComboBox,
@@ -39,6 +40,7 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QTabBar,
     QTableView,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -46,6 +48,7 @@ from PySide6.QtWidgets import (
 from .desktop_dialogs import ExportDialog, FormDialog, PRESETS, StyleDialog, TranscriptionDialog, choices, integer
 from .desktop_markers import WordMarkerEditor
 from .desktop_theme import DEFAULT_THEME, PALETTES, qt_palette, stylesheet
+from .desktop_transport import TransportButton
 from .desktop_widgets import CueDelegate, CueTableModel, MarkerTimeline, Preview, Timeline, matching_cue, timecode
 from .project import Cue, Project, create_project, delete_project, import_subtitles, load_project, plan_project_deletion, read_cues
 from .runtime import worker_command
@@ -158,8 +161,32 @@ class StudioWindow(QMainWindow):
         self._set_opened(False)
         self.set_theme(self.settings.value("themePreference", DEFAULT_THEME, type=str))
         self._set_scale(self.settings.value("scale", 100, type=int))
+        QApplication.instance().installEventFilter(self)
         if opened:
             QTimer.singleShot(0, lambda: self._open(opened))
+
+    def eventFilter(self, watched, event):
+        kind = event.type()
+        if (kind not in (QEvent.Type.ShortcutOverride, QEvent.Type.KeyPress, QEvent.Type.KeyRelease)
+                or event.key() != Qt.Key.Key_Space or event.modifiers() != Qt.KeyboardModifier.NoModifier
+                or self.project is None or self.pages.currentIndex() != 1
+                or not isinstance(watched, QWidget) or watched.window() is not self
+                or QApplication.activeModalWidget() or QApplication.activePopupWidget()):
+            return super().eventFilter(watched, event)
+
+        widget = watched
+        while widget is not None and widget is not self:
+            if isinstance(widget, (QLineEdit, QPlainTextEdit, QTextEdit, QAbstractSpinBox)):
+                return super().eventFilter(watched, event)
+            if isinstance(widget, QComboBox) and widget.isEditable():
+                return super().eventFilter(watched, event)
+            widget = widget.parentWidget()
+
+        # Claim the key before Qt turns it into a native button press or table selection.
+        event.accept()
+        if kind == QEvent.Type.KeyPress and not event.isAutoRepeat():
+            self.toggle_play()
+        return True
 
     def _action(self, menu, title, callback, shortcut=None, *, project=False):
         action = QAction(title, self)
@@ -209,7 +236,8 @@ class StudioWindow(QMainWindow):
         self._action(edit, "&Find and replace…", self.search_replace, "Ctrl+F", project=True)
 
         transport = self.menuBar().addMenu("&Transport")
-        self._action(transport, "&Play or pause", self.toggle_play, "Ctrl+Space", project=True)
+        play_pause = self._action(transport, "&Play or pause", self.toggle_play, "Ctrl+Space", project=True)
+        play_pause.setAutoRepeat(False)
         self._action(transport, "&Stop", self.stop, "Ctrl+Shift+Space", project=True)
         self._action(transport, "Previous cue", lambda: self.navigate_cues(-1), "Alt+Left", project=True)
         self._action(transport, "Next cue", lambda: self.navigate_cues(1), "Alt+Right", project=True)
@@ -344,6 +372,7 @@ class StudioWindow(QMainWindow):
         self.editor_switch = QTabBar(objectName="editorSwitch")
         self.editor_switch.setDrawBase(False)
         self.editor_switch.setExpanding(False)
+        self.editor_switch.setUsesScrollButtons(False)
         self.editor_switch.setAccessibleName("Editor workspace")
         self.editor_switch.addTab("Caption Editor")
         self.editor_switch.addTab("Word Markers")
@@ -372,7 +401,7 @@ class StudioWindow(QMainWindow):
         body.addWidget(self.timeline_panel)
         self.editors.addWidget(caption_editor)
         self.marker_editor = WordMarkerEditor(lambda: self.position, self.seek, self.toggle_play,
-                                              lambda: self.export(default_format="typemonkey"))
+                                              lambda: self.export(default_format="typemonkey"), stop=self.stop)
         self.marker_timeline = MarkerTimeline()
         self.marker_timeline.seek_requested.connect(self.seek)
         self.marker_timeline.marker_selected.connect(self.marker_editor.select_marker)
@@ -566,11 +595,10 @@ class StudioWindow(QMainWindow):
         controls = QHBoxLayout()
         previous = button("Previous", lambda: self.navigate_cues(-1), name="toolbarLink")
         controls.addWidget(previous)
-        self.play = button("Play", self.toggle_play, primary=True)
-        self.play.setAccessibleName("Play or pause")
-        self.play.setMinimumWidth(60)
+        self.play = TransportButton("play", self.toggle_play, primary=True)
         controls.addWidget(self.play)
-        controls.addWidget(button("Stop", self.stop, name="toolbarLink"))
+        self.stop_button = TransportButton("stop", self.stop)
+        controls.addWidget(self.stop_button)
         controls.addWidget(button("Next", lambda: self.navigate_cues(1), name="toolbarLink"))
         controls.addSpacing(6)
         self.speed = choices((("0.5×", 0.5), ("0.75×", 0.75), ("1×", 1.0), ("1.25×", 1.25), ("1.5×", 1.5), ("2×", 2.0)), 1.0)
@@ -617,6 +645,9 @@ class StudioWindow(QMainWindow):
         self.setStyleSheet(stylesheet(palette, self._scale))
         self.timeline.set_theme(palette)
         self.marker_timeline.set_theme(palette)
+        self.play.set_theme(palette)
+        self.stop_button.set_theme(palette)
+        self.marker_editor.set_transport_theme(palette)
         self.preview.set_theme(palette)
         self.cue_delegate.palette = palette
         self.table.viewport().update()
@@ -988,7 +1019,7 @@ class StudioWindow(QMainWindow):
 
     def _playback_state(self, state):
         playing = state == QMediaPlayer.PlaybackState.PlayingState
-        self.play.setText("Pause" if playing else "Play")
+        self.play.set_playing(playing)
         self.marker_editor.set_playing(playing)
         if playing:
             self.preview_clock.start()

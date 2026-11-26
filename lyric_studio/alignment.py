@@ -1,4 +1,4 @@
-"""Align reference wording to the detected word timings without synthesizing timing."""
+"""Align exact reference wording within observed audio timing spans."""
 
 from __future__ import annotations
 
@@ -31,6 +31,7 @@ class HeardWord:
     timing: WordTiming
     segment_index: int
     has_word_timing: bool
+    timing_estimated: bool = False
 
 
 _APOSTROPHES = "'’ʼ"
@@ -332,6 +333,44 @@ def _extend_regions(
     return expanded
 
 
+def _place_word_matches(
+    words: list[HeardWord], by_word: dict[int, list[tuple[int, int, int, int]]],
+) -> tuple[list[HeardWord], dict[int, dict[int, list[tuple[int, int]]]]]:
+    aligned_words: list[HeardWord] = []
+    line_matches: dict[int, dict[int, list[tuple[int, int]]]] = defaultdict(dict)
+    for index, word in enumerate(words):
+        pairs = by_word.get(index, [])
+        lines = {line for _, line, _, _ in pairs}
+        if len(lines) <= 1:
+            if pairs:
+                line_matches[pairs[0][1]][len(aligned_words)] = [(position, score) for _, _, position, score in pairs]
+            aligned_words.append(word)
+            continue
+
+        # Whisper can put several tokens inside one timed word. A supplied line
+        # break within that span should not discard the recognized lyric words.
+        timing = word.timing
+        tokens = _tokens(timing.text)
+        duration = timing.end_ms - timing.start_ms
+        if not word.has_word_timing or duration < len(tokens):
+            aligned_words.append(word)
+            continue
+        matched_tokens = {token: (line, position, score) for token, line, position, score in pairs}
+        token_starts = [0, *(token.start for token in tokens[1:]), len(timing.text)]
+        for offset in range(len(tokens)):
+            if offset in matched_tokens:
+                line, position, score = matched_tokens[offset]
+                line_matches[line][len(aligned_words)] = [(position, score)]
+            subword = replace(
+                timing,
+                start_ms=timing.start_ms + duration * offset // len(tokens),
+                end_ms=timing.start_ms + duration * (offset + 1) // len(tokens),
+                text=timing.text[token_starts[offset]:token_starts[offset + 1]].strip(),
+            )
+            aligned_words.append(replace(word, timing=subword, timing_estimated=True))
+    return aligned_words, line_matches
+
+
 def _line_cue(
     line: ReferenceLine, region: list[HeardWord], matches: dict[int, list[tuple[int, int]]],
     first: int, ambiguous: bool, inferred_confidence: float | None,
@@ -367,7 +406,9 @@ def _line_cue(
     pause = any(
         following.timing.start_ms - previous.timing.end_ms > 1200 for previous, following in zip(region, region[1:])
     )
-    review = bool(missing) or ambiguous or extra_audio or pause or weak_match
+    review = bool(missing) or ambiguous or extra_audio or pause or weak_match or any(
+        word.timing_estimated for word in region
+    )
     start_ms = region[0].timing.start_ms
     return Cue(
         start_ms=start_ms,
@@ -398,26 +439,23 @@ def align_reference(detected: list[Cue], reference: str) -> list[Cue]:
         reference_indices.extend((line_index, position) for position in range(len(line.tokens)))
 
     heard_keys: list[str] = []
-    token_owners: list[int] = []
+    token_owners: list[tuple[int, int]] = []
     heard_words: list[HeardWord] = []
     for cue_index, cue in enumerate(detected):
         words = cue.words or [WordTiming(cue.start_ms, cue.end_ms, cue.detected_text or cue.text, cue.confidence)]
         for word in words:
             keys = [token.key for token in _tokens(word.text)]
             heard_keys.extend(keys)
-            token_owners.extend([len(heard_words)] * len(keys))
+            token_owners.extend((len(heard_words), offset) for offset in range(len(keys)))
             heard_words.append(HeardWord(word, cue_index, bool(cue.words)))
     matches = _sequence_matches(heard_keys, reference_keys)
-    by_word: dict[int, list[tuple[int, int, int]]] = defaultdict(list)
+    by_word: dict[int, list[tuple[int, int, int, int]]] = defaultdict(list)
     for heard_index, reference_index, score in matches:
         line_index, position = reference_indices[reference_index]
-        by_word[token_owners[heard_index]].append((line_index, position, score))
+        word_index, offset = token_owners[heard_index]
+        by_word[word_index].append((offset, line_index, position, score))
 
-    line_matches: dict[int, dict[int, list[tuple[int, int]]]] = defaultdict(dict)
-    for word_index, pairs in by_word.items():
-        line_index = pairs[0][0]
-        if all(line == line_index for line, _, _ in pairs):
-            line_matches[line_index][word_index] = [(position, score) for _, position, score in pairs]
+    heard_words, line_matches = _place_word_matches(heard_words, by_word)
     anchored = {
         index: (min(anchors), max(anchors)) for index, anchors in line_matches.items()
         if _has_line_anchor(lines[index], anchors)
