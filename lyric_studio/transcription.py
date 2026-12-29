@@ -18,9 +18,9 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from .acoustic_alignment import needs_acoustic_refinement, refine_reference_cues
+from .acoustic_alignment import needs_acoustic_refinement, recover_unplaced_reference_lines, refine_reference_cues
 from .adlibs import detect_adlibs, split_adlib_reference
-from .alignment import _join_words, align_reference
+from .alignment import _join_words, align_reference, unplaced_reference_spans
 from .media import input_options
 from .project import Cue, WordTiming
 from .runtime import child_process_options, media_tool, resources_dir
@@ -28,7 +28,7 @@ from .runtime import child_process_options, media_tool, resources_dir
 
 _MODEL_NAMES = ("tiny", "base", "small", "medium", "large-v3", "large-v3-turbo")
 _PROFILE_OPTIONS = {"fast": (1, 1), "balanced": (3, 3), "accurate": (5, 5), "gpu": (5, 5), "custom": (3, 3)}
-_CACHE_VERSION = 2
+_CACHE_VERSION = 3
 _MODEL_FILES = ("config.json", "model.bin", "tokenizer.json")
 _SAMPLE_RATE = 16000
 _SIDE_CHUNK_SAMPLES = 28 * _SAMPLE_RATE
@@ -546,6 +546,7 @@ def transcribe(
                     word_timestamps=True,
                     multilingual=language is None,
                     vad_filter=False,
+                    condition_on_previous_text=False,
                     clip_timestamps=[resume_at_ms / 1000] if resume_at_ms else "0",
                 )
                 for segment in segments:
@@ -602,6 +603,99 @@ def transcribe(
         _emit(progress, "aligning", 0.94, "Placing the supplied lyrics using audio-derived timestamps.")
         official_reference, authored_adlibs = split_adlib_reference(reference)
         cues = align_reference(raw_cues, official_reference) if official_reference.strip() else []
+
+        # If any supplied reference lines were missed by unprompted transcription
+        # (common on code-switched verses, music intros, or fast choruses), run
+        # targeted reference-prompted recovery + forced alignment on those gaps.
+        if official_reference.strip():
+            probe_duration_ms = (
+                len(audio) * 1000 // _SAMPLE_RATE
+                if hasattr(audio, "__len__")
+                else max((cue.end_ms for cue in raw_cues), default=0) + 10_000
+            )
+            missing_spans = unplaced_reference_spans(cues, official_reference, probe_duration_ms)
+            if missing_spans:
+                devices = _transcription_devices(device, profile)
+                if engine_device == "cpu":
+                    devices = ("cpu",)
+                for current_device in devices:
+                    _check_cancelled(cancelled)
+                    try:
+                        if audio is None:
+                            audio = _decode_audio(media, cancelled)
+                        if not hasattr(audio, "__len__"):
+                            break
+                        audio_duration_ms = len(audio) * 1000 // _SAMPLE_RATE
+                        missing_spans = unplaced_reference_spans(cues, official_reference, audio_duration_ms)
+                        if not missing_spans:
+                            break
+                        aligner = engine if engine_device == current_device else _open_whisper(model_path, current_device)
+                        if hasattr(aligner, "transcribe"):
+                            _emit(progress, "aligning", 0.945, "Re-checking missed lyric sections against the audio.")
+                            for span in missing_spans:
+                                _check_cancelled(cancelled)
+                                if span.end_ms - span.start_ms < 600:
+                                    continue
+                                pad_ms = 500
+                                slice_start_ms = max(0, span.start_ms - pad_ms)
+                                slice_end_ms = min(audio_duration_ms, span.end_ms + pad_ms)
+                                s0 = slice_start_ms * _SAMPLE_RATE // 1000
+                                s1 = min(len(audio), slice_end_ms * _SAMPLE_RATE // 1000)
+                                if s1 - s0 < _SAMPLE_RATE // 2:
+                                    continue
+                                prompt_lines = [*span.context_before, *(line.text for line in span.lines), *span.context_after]
+                                prompt_words = " ".join(prompt_lines).split()[:160]
+                                prompt_text = " ".join(prompt_words)
+                                segs, _ = aligner.transcribe(
+                                    audio[s0:s1],
+                                    language=language,
+                                    task="transcribe",
+                                    beam_size=beam,
+                                    best_of=1,
+                                    temperature=0.0,
+                                    word_timestamps=True,
+                                    vad_filter=False,
+                                    condition_on_previous_text=False,
+                                    initial_prompt=prompt_text,
+                                )
+                                window_cues: list[Cue] = []
+                                for seg in segs:
+                                    _check_cancelled(cancelled)
+                                    built = _build_cue(seg, 0, offset_ms=slice_start_ms)
+                                    if built is None:
+                                        continue
+                                    mid = (built.start_ms + built.end_ms) // 2
+                                    if span.start_ms - 250 <= mid <= span.end_ms + 250:
+                                        window_cues.append(built)
+                                if not window_cues:
+                                    continue
+                                kept_raw = [
+                                    item for item in raw_cues
+                                    if not (span.start_ms <= (item.start_ms + item.end_ms) // 2 <= span.end_ms)
+                                ]
+                                merged_raw = sorted([*kept_raw, *window_cues], key=lambda item: (item.start_ms, item.end_ms))
+                                retried = align_reference(merged_raw, official_reference)
+                                if len(retried) > len(cues):
+                                    raw_cues = merged_raw
+                                    cues = retried
+                        if hasattr(aligner, "find_alignment") and unplaced_reference_spans(
+                            cues, official_reference, audio_duration_ms
+                        ):
+                            _emit(progress, "aligning", 0.948, "Aligning remaining reference lines directly to the audio.")
+                            cues = recover_unplaced_reference_lines(
+                                cues, official_reference, audio, aligner,
+                                language=detected_language,
+                                check_cancelled=lambda: _check_cancelled(cancelled),
+                            )
+                        engine, engine_device = aligner, current_device
+                        break
+                    except TranscriptionCancelled:
+                        raise
+                    except (ImportError, IndexError, OSError, RuntimeError, ValueError):
+                        if current_device == "cpu":
+                            break
+                        continue
+
         if needs_acoustic_refinement(cues):
             devices = _transcription_devices(device, profile)
             if engine_device == "cpu":

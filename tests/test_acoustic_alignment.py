@@ -120,3 +120,20 @@ def test_cached_refinement_decodes_audio_once_and_retries_with_cpu(tmp_path: Pat
                                     cache_dir=tmp_path / "cache") == [cue]
     assert decode_calls == [source]
     assert devices == method_calls == ["cuda", "cpu"]
+
+
+def test_vocal_onset_trimming_snaps_stretched_dtw_start_past_silence():
+    import numpy as np
+    from lyric_studio.acoustic_alignment import _trim_stretched_start, _vocal_rms_profile
+
+    rate = 16_000
+    # 10 seconds of silence followed by 1 second of audible alternating signal (high-frequency content).
+    silence = np.zeros(10 * rate, dtype=np.float32)
+    t = np.arange(rate, dtype=np.float32)
+    vocal = (0.15 * np.sin(2.0 * np.pi * 800.0 * t / rate)).astype(np.float32)
+    samples = np.concatenate([silence, vocal])
+    profile = _vocal_rms_profile(samples, rate, bin_ms=50)
+
+    # DTW stretched start across the 10s silence from 0ms to 10_600ms.
+    trimmed = _trim_stretched_start(0, 10_600, "Stunna", 0, profile, bin_ms=50)
+    assert 9_950 <= trimmed <= 10_150

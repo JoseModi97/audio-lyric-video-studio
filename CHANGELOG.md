@@ -2,6 +2,12 @@
 
 Git tags use the form `vMAJOR.MINOR.PATCH`. Keep the Python package version and the Windows installer version aligned with the tag for each new release.
 
+## 0.1.15
+
+- Recover full reference lyrics across skipped intros, code-switched verses, and repeated choruses using deterministic per-window reference-prompted transcription and Whisper forced acoustic alignment with vocal-onset trimming.
+- Match compound split/merged tokens (e.g., 2-to-1 and 1-to-2 lyric words) and Cyrillic-in-Latin homoglyphs while preventing unrelated trailing words from being absorbed into final cues.
+- Detect and expand pinched leading/trailing edge anchors and disable `condition_on_previous_text` drift during primary Whisper decoding (bumping transcription cache to v3).
+
 ## 0.1.14
 
 - Pan a zoomed timeline by dragging the range bar and resize its ends to zoom in either workspace.

@@ -44,7 +44,19 @@ class InferredSpan:
     words: tuple[WordTiming, ...] = ()
 
 
+@dataclass(frozen=True)
+class UnplacedSpan:
+    start_line: int
+    end_line: int
+    lines: tuple[ReferenceLine, ...]
+    start_ms: int
+    end_ms: int
+    context_before: tuple[str, ...] = ()
+    context_after: tuple[str, ...] = ()
+
+
 _APOSTROPHES = "'’ʼ"
+_CYRILLIC_LOOKALIKES = str.maketrans("аеорсхіу", "aeopcxiy")
 _SCORE_SCALE = 100
 _MAX_ALIGNMENT_CELLS = 650_000
 _PHONETIC_REWRITES = (
@@ -70,6 +82,7 @@ def _key(text: str) -> str:
     folded = unicodedata.normalize("NFKC", text).casefold()
     folded = "".join(character for character in folded if character not in _APOSTROPHES)
     if any("LATIN" in unicodedata.name(character, "") for character in folded):
+        folded = folded.translate(_CYRILLIC_LOOKALIKES)
         folded = "".join(
             character
             for character in unicodedata.normalize("NFKD", folded)
@@ -156,29 +169,62 @@ def _similarity(heard: str, reference: str) -> int:
 
 
 def _match_window(heard: list[str], reference: list[str]) -> list[tuple[int, int, int]]:
-    """Globally match a bounded window, allowing both audio and reference gaps."""
+    """Globally match a bounded window, allowing audio/reference gaps and 2-to-1/1-to-2 splits."""
     if not heard or not reference:
         return []
     gap = 65
-    previous = [-gap * index for index in range(len(reference) + 1)]
-    trace = [bytearray(len(reference) + 1) for _ in range(len(heard) + 1)]
+    columns = len(reference) + 1
+    previous = [-gap * index for index in range(columns)]
+    prev2: list[int] | None = None
+    trace = [bytearray(columns) for _ in range(len(heard) + 1)]
+    compound_scores: dict[tuple[int, int], int] = {}
     for row, heard_key in enumerate(heard, start=1):
         current = [-gap * row]
         moves = trace[row]
+        prev_heard = heard[row - 2] if row >= 2 else ""
+        joined_heard = prev_heard + heard_key if row >= 2 and prev_heard and heard_key else ""
         for column, reference_key in enumerate(reference, start=1):
             score = _similarity(heard_key, reference_key)
             drop_heard = previous[column] - gap
             drop_reference = current[column - 1] - gap
-            if score and (diagonal := previous[column - 1] + 2 * score - 90) >= max(
-                drop_heard, drop_reference
-            ):
-                moves[column] = 1
-                current.append(diagonal)
-            elif drop_heard >= drop_reference:
-                moves[column] = 2
-                current.append(drop_heard)
-            else:
-                current.append(drop_reference)
+            best = drop_heard if drop_heard >= drop_reference else drop_reference
+            best_move = 2 if drop_heard >= drop_reference else 0
+
+            if score and (diagonal := previous[column - 1] + 2 * score - 90) >= best:
+                best = diagonal
+                best_move = 1
+
+            # Two heard tokens merging into one reference token (e.g. "natete" + "mesha" -> "natetetemesha").
+            # Require the join to meaningfully outperform matching either piece on its own so a long exact
+            # match never absorbs an unrelated adjacent short word.
+            if row >= 2 and prev2 is not None and len(reference_key) >= 5 and joined_heard:
+                cscore = _similarity(joined_heard, reference_key)
+                if (
+                    cscore >= 75
+                    and cscore > max(_similarity(prev_heard, reference_key), score) + 10
+                    and (merge_score := prev2[column - 1] + 2 * cscore - 110) > best
+                ):
+                    best = merge_score
+                    best_move = 3
+                    compound_scores[(row, column)] = cscore
+
+            # One heard token spanning two reference tokens (e.g. "kamakawa" -> "kama" + "kawa").
+            if column >= 2 and len(heard_key) >= 5:
+                prev_ref = reference[column - 2]
+                if prev_ref and reference_key:
+                    cscore = _similarity(heard_key, prev_ref + reference_key)
+                    if (
+                        cscore >= 75
+                        and cscore > max(_similarity(heard_key, prev_ref), score) + 10
+                        and (split_score := previous[column - 2] + 2 * cscore - 110) > best
+                    ):
+                        best = split_score
+                        best_move = 4
+                        compound_scores[(row, column)] = cscore
+
+            moves[column] = best_move
+            current.append(best)
+        prev2 = previous
         previous = current
 
     matches = []
@@ -190,6 +236,18 @@ def _match_window(heard: list[str], reference: list[str]) -> list[tuple[int, int
             row -= 1
             column -= 1
             matches.append((row, column, _similarity(heard[row], reference[column])))
+        elif move == 3:
+            cscore = compound_scores[(row, column)]
+            matches.append((row - 1, column - 1, cscore))
+            matches.append((row - 2, column - 1, cscore))
+            row -= 2
+            column -= 1
+        elif move == 4:
+            cscore = compound_scores[(row, column)]
+            matches.append((row - 1, column - 1, cscore))
+            matches.append((row - 1, column - 2, cscore))
+            row -= 1
+            column -= 2
         elif move == 2:
             row -= 1
         else:
@@ -490,11 +548,13 @@ def _repeated_word_spans(lines: list[ReferenceLine], words: list[HeardWord]) -> 
 def _infer_regions(
     lines: list[ReferenceLine], words: list[HeardWord], anchored: dict[int, tuple[int, int]],
 ) -> dict[int, InferredSpan]:
-    """Place missing lyrics against extra observed speech between reliable anchors."""
-    inferred = {}
+    """Place missing lyrics against extra observed speech between or adjacent to reliable anchors."""
+    inferred: dict[int, InferredSpan] = {}
     ordered = sorted(anchored)
+    if not ordered:
+        return inferred
     for previous, following in zip(ordered, ordered[1:]):
-        if not 1 <= following - previous - 1 <= 8:
+        if not 1 <= following - previous - 1 <= 24:
             continue
         first, stop = anchored[previous][1] + 1, anchored[following][0]
         missing, observed = lines[previous + 1:following], words[first:stop]
@@ -503,13 +563,37 @@ def _infer_regions(
             spans = [InferredSpan(*span) for span in _partition_reference_gap(missing, observed)]
         for index, span in enumerate(spans, previous + 1):
             inferred[index] = replace(span, first=first + span.first, last=first + span.last)
+
+    # Leading edge: observed speech directly preceding the first anchor with strong textual support.
+    first_anchor = ordered[0]
+    first_word = anchored[first_anchor][0]
+    if 0 < first_anchor <= 12 and first_word > 0:
+        observed = words[:first_word]
+        if words[first_word].timing.start_ms - observed[-1].timing.end_ms <= 1600:
+            missing = lines[:first_anchor]
+            spans = [InferredSpan(*span) for span in _partition_reference_gap(missing, observed)]
+            if spans and all(span.confidence >= 0.45 for span in spans):
+                for index, span in enumerate(spans):
+                    inferred[index] = span
+
+    # Trailing edge: observed speech directly following the last anchor with strong textual support.
+    last_anchor = ordered[-1]
+    after_word = anchored[last_anchor][1] + 1
+    if 0 < len(lines) - last_anchor - 1 <= 12 and after_word < len(words):
+        observed = words[after_word:]
+        if observed[0].timing.start_ms - words[anchored[last_anchor][1]].timing.end_ms <= 1600:
+            missing = lines[last_anchor + 1:]
+            spans = [InferredSpan(*span) for span in _partition_reference_gap(missing, observed)]
+            if spans and all(span.confidence >= 0.45 for span in spans):
+                for index, span in enumerate(spans, last_anchor + 1):
+                    inferred[index] = replace(span, first=after_word + span.first, last=after_word + span.last)
     return inferred
 
 
 def _extend_edge(
     words: list[HeardWord], anchor: int, stop: int, step: int, missing: int, neighbor_time: int,
 ) -> int:
-    """Use nearby detected words in the anchor's segment to cover missing edge wording."""
+    """Use nearby detected words to cover missing edge wording without crossing real pauses."""
     original = words[anchor]
     edge = anchor
     for index in range(anchor + step, stop, step):
@@ -518,7 +602,7 @@ def _extend_edge(
         observed = words[index]
         timing = observed.timing
         token_count = len(_tokens(timing.text))
-        if observed.segment_index != original.segment_index or not 0 < token_count <= missing:
+        if not 0 < token_count <= missing:
             break
         if step < 0:
             gap = words[edge].timing.start_ms - timing.end_ms
@@ -528,7 +612,8 @@ def _extend_edge(
             gap = timing.start_ms - words[edge].timing.end_ms
             expansion = timing.end_ms - original.timing.end_ms
             overlaps = timing.end_ms > neighbor_time
-        if gap > 500 or expansion > 1500 or overlaps:
+        max_gap = 500 if observed.segment_index == original.segment_index else 320
+        if gap > max_gap or expansion > 1500 or overlaps:
             break
         edge = index
         missing -= token_count
@@ -608,10 +693,11 @@ def _line_cue(
         timing = heard_word.timing
         if pairs := matches.get(index):
             score = min(score for _, score in pairs) / _SCORE_SCALE
-            positions = sorted(position for position, _ in pairs)
+            positions = sorted({position for position, _ in pairs})
+            already_placed = any(position in placed for position in positions)
             placed.update(positions)
             complete_word = len(positions) == len(_tokens(timing.text))
-            weak_match = weak_match or not complete_word or score < 0.90 or (
+            weak_match = weak_match or not complete_word or already_placed or score < 0.90 or (
                 timing.confidence is not None and timing.confidence < 0.60
             )
             confidence = min(timing.confidence, score) if timing.confidence is not None else score
@@ -619,12 +705,23 @@ def _line_cue(
             timing = replace(
                 timing, text=_display_selection(line, positions), confidence=confidence,
                 reference_index=positions[0] if consecutive else None,
-                estimated=heard_word.timing_estimated or not heard_word.has_word_timing or score < 0.90,
+                estimated=heard_word.timing_estimated or not heard_word.has_word_timing or score < 0.90 or already_placed,
             )
             if (
                 (heard_word.has_word_timing or heard_word.timing_estimated) and complete_word and consecutive
             ):
-                highlighted.append(timing)
+                if highlighted and highlighted[-1].reference_index == timing.reference_index and timing.reference_index is not None:
+                    prev_word = highlighted[-1]
+                    highlighted[-1] = replace(
+                        prev_word,
+                        end_ms=max(prev_word.end_ms, timing.end_ms),
+                        confidence=min(prev_word.confidence, timing.confidence)
+                        if prev_word.confidence is not None and timing.confidence is not None
+                        else prev_word.confidence,
+                        estimated=True,
+                    )
+                elif not already_placed:
+                    highlighted.append(timing)
             checked.append(timing)
 
     missing = [position for position in range(len(line.tokens)) if position not in placed]
@@ -720,6 +817,81 @@ def align_reference(detected: list[Cue], reference: str) -> list[Cue]:
             unmatched_reference=[*cue.unmatched_reference, line.text],
         )
     return sorted(placed.values(), key=lambda cue: (cue.start_ms, cue.end_ms))
+
+
+def unplaced_reference_spans(
+    cues: Sequence[Cue], reference: str, audio_duration_ms: int,
+) -> list[UnplacedSpan]:
+    """Identify contiguous blocks of reference lines missing from cues and their audio bounds."""
+    lines = _reference_lines(reference)
+    if not lines or audio_duration_ms <= 0:
+        return []
+    placed: dict[int, Cue] = {}
+    cursor = 0
+    for cue in sorted(cues, key=lambda item: (item.start_ms, item.end_ms)):
+        target = cue.reference_text or cue.text
+        for index in range(cursor, len(lines)):
+            line = lines[index]
+            if line.text == target and (cue.section is None or line.section is None or cue.section == line.section):
+                placed[index] = cue
+                cursor = index + 1
+                break
+    if len(placed) == len(lines):
+        return []
+
+    # Drop isolated review-only edge anchors that pinch a multi-line gap into
+    # an impossibly short sliver while leaving a large unaligned audio region
+    # right beside them (e.g., an intro line falsely matched near verse 1).
+    ordered_placed = sorted(placed)
+    if len(ordered_placed) >= 2:
+        first_idx, second_idx = ordered_placed[0], ordered_placed[1]
+        missing_after_first = second_idx - first_idx - 1
+        first_cue, second_cue = placed[first_idx], placed[second_idx]
+        if (
+            missing_after_first >= 2
+            and first_cue.alignment_status == "review"
+            and second_cue.start_ms - first_cue.end_ms < 250 * missing_after_first
+            and first_cue.start_ms >= 3_000
+        ):
+            placed.pop(first_idx)
+            ordered_placed.pop(0)
+    if len(ordered_placed) >= 2:
+        prev_idx, last_idx = ordered_placed[-2], ordered_placed[-1]
+        missing_before_last = last_idx - prev_idx - 1
+        prev_cue, last_cue = placed[prev_idx], placed[last_idx]
+        if (
+            missing_before_last >= 2
+            and last_cue.alignment_status == "review"
+            and last_cue.start_ms - prev_cue.end_ms < 250 * missing_before_last
+            and audio_duration_ms - last_cue.end_ms >= 3_000
+        ):
+            placed.pop(last_idx)
+
+    spans: list[UnplacedSpan] = []
+    index = 0
+    while index < len(lines):
+        if index in placed:
+            index += 1
+            continue
+        start_line = index
+        while index < len(lines) and index not in placed:
+            index += 1
+        end_line = index - 1
+        prev_cue = placed.get(start_line - 1)
+        next_cue = placed.get(end_line + 1)
+        start_ms = prev_cue.end_ms if prev_cue is not None else 0
+        end_ms = next_cue.start_ms if next_cue is not None else audio_duration_ms
+        if end_ms > start_ms:
+            spans.append(UnplacedSpan(
+                start_line=start_line,
+                end_line=end_line,
+                lines=tuple(lines[start_line:end_line + 1]),
+                start_ms=start_ms,
+                end_ms=end_ms,
+                context_before=tuple(line.text for line in lines[max(0, start_line - 2):start_line]),
+                context_after=tuple(line.text for line in lines[end_line + 1:min(len(lines), end_line + 3)]),
+            ))
+    return spans
 
 
 def _join_words(words: list[str]) -> str:

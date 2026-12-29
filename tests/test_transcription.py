@@ -381,3 +381,46 @@ def test_stereo_recognition_uses_one_copy_of_words_across_windows_and_its_own_ca
     assert calls == ["decode", 35200, 35200]
     assert list(tmp_path.glob("adlib-side-*.json"))
     assert not primary_cache.exists()
+
+
+def test_compound_splits_and_homoglyphs_align_without_swallowing_extra_words():
+    from lyric_studio.alignment import unplaced_reference_spans
+
+    # Whisper splits "natetetemesha" into two tokens and merges "kama kawa" into one,
+    # followed by an unrelated trailing word ("I'm") from an outro.
+    raw = [
+        heard(1000, "Na", "niko", "on", "kamaka", "kamakawa"),
+        heard(4000, "Na", "ninatetetemesha", "natete", "mesha"),
+        heard(7000, "Natetetemesha", "natetetemesha", "I'm"),
+    ]
+    # Note: Cyrillic 'е' (U+0435) mixed inside the first "natetetemеsha".
+    lyrics = (
+        "Na niko on kama ka kama kawa\n"
+        "Na ninatetetem\u0435sha natetetem\u0435sha\n"
+        "Natetetemesha, natetetemesha"
+    )
+    result = align_reference(raw, lyrics)
+    assert [cue.text for cue in result] == [
+        "Na niko on kama ka kama kawa",
+        "Na ninatetetem\u0435sha natetetem\u0435sha",
+        "Natetetemesha, natetetemesha",
+    ]
+    # The unrelated trailing "I'm" must not be swallowed into the final cue.
+    assert "I'm" not in result[-1].detected_text
+    assert result[-1].end_ms == raw[-1].words[1].end_ms
+    assert unplaced_reference_spans(result, lyrics, 10_000) == []
+
+
+def test_pinched_leading_edge_anchor_is_expanded_for_recovery():
+    from lyric_studio.alignment import unplaced_reference_spans
+
+    lyrics = "Intro one\nIntro two\nIntro three\nVerse starts here"
+    # False-positive intro anchor at 28.5s pinches 2 missing lines into 20ms right before verse at 30.0s.
+    cues = [
+        Cue(28_500, 29_980, "Intro one", reference_text="Intro one", alignment_status="review"),
+        Cue(30_000, 32_000, "Verse starts here", reference_text="Verse starts here", alignment_status="matched"),
+    ]
+    spans = unplaced_reference_spans(cues, lyrics, 40_000)
+    assert len(spans) == 1
+    assert [line.text for line in spans[0].lines] == ["Intro one", "Intro two", "Intro three"]
+    assert (spans[0].start_ms, spans[0].end_ms) == (0, 30_000)
